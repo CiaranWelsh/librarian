@@ -101,6 +101,29 @@ Chunking: recursive + markdown breadcrumbs everywhere (median chunk ~850 chars s
 Chapter-06. One cosmetic: `box__AdvancedComputingInElectronMicroscopy__Contents` slipped
 the section filter (indexed boilerplate; harmless, prune at leisure).
 
+## Figures added to software, 2026-11-06
+
+Ingesting 14,168 figure chunks from 117 works held every retrieval measure. Health was
+already below the June sign-off before this ingest, so the comparison is with the run just
+before it.
+
+| | before | after |
+|---|---|---|
+| qdrant points | 159,504 | 173,672 |
+| hit-rate@10 | 87% | 87% |
+| MRR | 0.588 | 0.584 |
+| fragment-rate@5 | 7% | 7% |
+| mean-top | 0.671 | 0.675 |
+| Tier-1 mean context-relevance | not run | **1.47/2** (65/120 direct) |
+
+Figures took 6 of the 120 hits in the golden probes' top eight, so they don't crowd out the
+text. To measure how well a figure is found, Opus wrote one short and one detailed pair of
+searches for each of 29 figures from the image alone, and each search ran against the whole
+collection. The right figure came back in the top five for 57% of short searches and 86% of
+detailed ones, and in the top ten for 71% and 97%. With `librarian query --figures`, which
+searches figures alone, the top five rises to 84% and 98% and the top eight reaches 90% and
+100%, as `docs/research/figure-retrieval/FINDINGS.md` records.
+
 ## The gate — run before accepting any addition
 
 1. **Extraction scan** the new markdown (garble + gzip). Investigate every flag;

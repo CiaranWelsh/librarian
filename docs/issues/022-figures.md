@@ -1,6 +1,6 @@
 # 022 — Figures: decide and implement-or-drop
 
-**Phase:** J (post-v1) · **Status:** Open · **Deps:** 021
+**Phase:** J (post-v1) · **Status:** Decided 2026-11-06, implemented on `feat/figures` · **Deps:** 021
 
 ## Goal
 
@@ -33,4 +33,38 @@ If option B: existing tests cleaned up; no new tests.
 
 ## Decision log
 
-(filled in once the call is made — pasted from a conversation, not a meeting)
+### 2026-11-06
+
+Neither option fits as written. An agent using the library searches by text and then wants
+to open the figure, so a figure has to be findable through words. Searching by
+how an image looks isn't needed. The figure therefore gets a written description, and that
+text is embedded on the existing `text` vector like any other chunk. Neither a multimodal
+embedder nor the `figure` vector slot is used, and the stub embedder stays where it is,
+unused.
+
+Marker finds the figures, because it already recovers the PDFs' layout and its layout model
+catches vector diagrams that image-XObject discovery would miss. It runs once per PDF in a
+figure-only mode (JSON output, no OCR), since the text is already extracted. The figures go
+into one SQLite store per collection, `<corpus>/figures.sqlite`, rather than loose files, on
+the user's wish to keep the data in databases. Claude Code writes each description headless
+on the user's subscription, which keeps generation off the API budgets as the roadmap
+requires. `ChunkPayload::Figure(FigureMeta)` carries the caption, page and figure number.
+The daemon serves an image at `/v1/figure`, and `librarian figure` saves it for an agent to
+open.
+
+The description model was chosen by retrieval rather than by reading. On 27 figures from
+five software works, Opus wrote two short searches per figure from the image alone. Each
+model's figure chunks then competed with those works' 2,696 text chunks and 673 other
+figure captions. The right figure came back in the top five for 19% of searches with
+captions alone, 67% with Haiku's descriptions and 78% with Sonnet's, so Sonnet writes them.
+
+With all of software's figures ingested, the same kind of search competes with the whole
+collection of 173,672 chunks, so the right figure reaches the top five less often, for 57% of
+short searches and 86% of detailed ones. The other retrieval measures held, as
+`docs/quality-standard.md` records.
+
+An agent looking for a figure knows it wants one, so `librarian query --figures` searches the
+figure chunks alone, and the right figure reaches the top five for 84% of short searches and
+98% of detailed ones. Keyword search and reranking, the methods the literature points to, add
+nothing measurable on top of that, so neither is built, as
+`docs/research/figure-retrieval/FINDINGS.md` records.

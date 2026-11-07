@@ -32,7 +32,7 @@ recalibration.
 
 ## Shelved / non-issues
 - Contextual retrieval: pilot inconclusive (baseline at ceiling); revisit with real queries from Line B
-- Hybrid sparse+dense retrieval: untested; highest-value for identifier-heavy queries; test with real queries
+- Hybrid sparse+dense retrieval: untested on text; highest-value for identifier-heavy queries; test with real queries. Adds nothing to figures-only search (`docs/research/figure-retrieval/FINDINGS.md`)
 - `chunk_index` "bug": non-issue (self-inflicted in the pilot's Python upsert); production is correct
 
 ## Standing constraints
