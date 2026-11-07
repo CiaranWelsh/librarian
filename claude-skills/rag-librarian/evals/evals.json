@@ -1,0 +1,33 @@
+{
+  "skill_name": "rag-librarian",
+  "evals": [
+    {
+      "id": 0,
+      "name": "saga-diagram-for-adr",
+      "prompt": "I'm writing the ADR for our order service and want to show the team how a saga compensates when one of its steps fails. Is there a diagram in the library I could put in the doc? Save the image file into the outputs folder and tell me which book and figure it comes from.",
+      "expected_output": "A figures-only search, the image of a saga compensation figure saved as a file, and an answer naming the book, figure number and page with the source_id.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "observer-class-diagram-casual",
+      "prompt": "whats the gof observer pattern class diagram look like? pull it from the library so i can see it",
+      "expected_output": "A figures-only search for the Observer class diagram, the image saved and opened, and a short description with the citation.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "adapter-text-and-picture",
+      "prompt": "Does the library have anything on how the Adapter pattern wraps an incompatible interface? I want a short explanation grounded in the books and a picture of it if there is one, saved into the outputs folder.",
+      "expected_output": "A plain search for the prose and a separate figures-only search for the picture, both cited, with the image saved.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "choreography-prose-only",
+      "prompt": "What does Newman say about choosing choreography over orchestration for sagas? A paragraph with citations is enough.",
+      "expected_output": "A plain text search of the software collection with cited prose and no figures-only search, since the question is about the author's argument.",
+      "files": []
+    }
+  ]
+}

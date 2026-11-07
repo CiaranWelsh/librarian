@@ -2,11 +2,13 @@
 name: rag-librarian
 description: >-
   Search the shared reference library (software-engineering and CS books, trading
-  books and particle-physics / detector papers) with the `librarian` CLI. Use it
-  whenever you need to ground a claim, cite a book or paper, or look up a
-  definition, API, threshold, algorithm or method, and whenever the user asks
-  "what does X say about Y" or wants references, even if they never say "search
-  the library". Prefer it over answering reference questions from memory.
+  books and particle-physics / detector papers) with the `librarian` CLI, and fetch its
+  figures (the diagrams, charts, illustrations and photographs in those books and
+  papers) as image files. Use it whenever you need to ground a claim, cite a book or
+  paper, look up a definition, API, threshold, algorithm or method, want a diagram or
+  picture of a pattern, architecture, protocol or mechanism, or the user asks "what does
+  X say about Y", "is there a figure of Z" or wants references, even if they never say
+  "search the library". Prefer it over answering reference questions from memory.
 ---
 
 # RAG Librarian
@@ -61,7 +63,51 @@ answer, say the library does not cover it and stop. That abstention is the measu
 0%-hallucination floor, and dressing thin evidence up as an answer is the failure the
 library exists to prevent.
 
-`references/example.md` walks through one real run of all three steps.
+`references/example.md` walks through one real run of all three steps, and one of a
+figure search.
+
+## Figures
+
+The `software` collection also holds the figures from its books and papers, each as one
+chunk made of the work, figure number, page, the caption and a written description of
+what the image shows. Reach for them when the user wants a diagram, chart or
+illustration, when a picture would carry a pattern or mechanism better than prose, or
+when you want to see what the author drew.
+
+Search figures alone with `--figures`. A figure competing with the whole collection's
+prose reaches the top five for 57% of short searches, and searched alone for 84% (the
+measurement is in `references/evidence.md`).
+
+```
+librarian query software "<what the figure shows>" --figures --limit 8
+```
+
+Describe the picture you expect, naming its kind and its subject, such as "UML class
+diagram of the Observer pattern with Subject and ConcreteObserver" rather than
+"observer". Detail pays, since detailed descriptions found the right figure in the top
+five 98% of the time against 84% for short ones. Each hit reads
+`software/figures/<work>#<number>` and shows the start of its caption and description;
+`librarian extract software "<hit>"` prints the whole description, which is often enough
+to answer from. Figures of the same subject from one book tie closely, so the confidence
+line says `WEAK` with a tiny margin even when the first hit is right. Read the
+descriptions and choose.
+
+To look at a figure or hand it to the user, save its image and open it:
+
+```
+librarian figure "software/figures/<work>#<number>"            # prints the file it wrote
+librarian figure "<hit>" --out docs/images/saga-rollback.jpg    # choose the path
+```
+
+Open the saved image to check it is the figure you meant before you cite it. Then cite
+the hit token as printed, `software/figures/<work>#<number>`, with the figure's own
+number and page, so the user can fetch it again. A plain search sometimes returns a
+figure hit too; `/figures/` in the `source_id` tells you so, and the same command
+fetches it.
+
+Keep `--figures` for pictures. A question about what an author argues wants the prose,
+and a task that wants both gets one search of each kind. Collections whose figures are
+not yet ingested return no hits with `--figures`.
 
 ## Shape the search to the task
 
@@ -76,6 +122,7 @@ experimental rounds, re-validated with Claude as the generator; details and cave
 | Synthesis, survey, trade-offs | Three searches from different angles, `--limit 8` each, merge in your head | One `--limit 20` pull was the worst arm, through context dilution |
 | Maths, theory, derivations | Write the one-sentence result you expect and search with that sentence | The only perfect cell; the question itself retrieves poorly |
 | Explaining or teaching | Retrieve for grounding, then explain in your own words with an example, citing | Stitched quotes were the worst teaching pattern |
+| A diagram or picture | `--figures` with a description of the picture, then `librarian figure` | Figures alone: 84% top five for short searches against 57% among prose |
 
 ## Pass the confidence on
 

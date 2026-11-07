@@ -59,8 +59,9 @@ curl -s -H "Authorization: Bearer $LIBRARIAN_KEY" -H 'content-type: application/
   -d '{"collection":"software","query":"how does a token bucket work?","limit":8}'
 ```
 
-Endpoints are `GET /v1/collections`, `POST /v1/search`, `GET /v1/documents?collection=`
-and `POST /v1/extract`.
+Endpoints are `GET /v1/collections`, `POST /v1/search` (add `"content_type":"figure"` to
+search figures alone), `GET /v1/documents?collection=`, `POST /v1/extract` and
+`GET /v1/figure?source_id=<source>&index=<number>`, which returns a figure's image.
 
 ## Limits
 

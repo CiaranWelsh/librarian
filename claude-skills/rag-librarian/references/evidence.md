@@ -78,6 +78,35 @@ adjacent chunks. `LIKELY_NO_ANSWER` is tied to an absolute score floor that this
 embedder rarely crosses, so a low score together with visibly off-topic text is the
 dependable out-of-corpus signal.
 
+## Figures
+
+Each figure in `software` is one chunk holding its caption and a description Sonnet wrote
+from the image, embedded like any other chunk. On 2026-11-06 Opus wrote two short and two
+detailed searches for each of 29 figures from the image alone, 116 searches with one right
+answer each, and every search ran against the live index
+(`docs/research/figure-retrieval/FINDINGS.md`).
+
+| Searched | Style | Top 1 | Top 5 | Top 8 | Top 10 |
+|---|---|---|---|---|---|
+| whole collection | short | 28% | 57% | | 71% |
+| whole collection | detailed | 57% | 88% | | 97% |
+| figures only (`--figures`) | short | 45% | 84% | 90% | 93% |
+| figures only (`--figures`) | detailed | 67% | 98% | 100% | 100% |
+
+Eight of the nine short searches that missed the top five returned another figure of the
+same subject above the right one, so the numbers understate what a reader gets. Keyword
+search and cross-encoder reranking, the methods the retrieval literature recommends, were
+measured on the same searches and added nothing on top of the filter, so neither is in
+the index. The figures came from four works and the searches were written by a model
+rather than taken from real use, so treat the magnitudes as indicative.
+
+The Figures section of the skill was then checked by agents on four tasks (three wanting
+a picture, one wanting prose only), with this skill against the one before it. Both
+found the right image every time, but agents with the earlier skill learnt `--figures`
+and `figure` from `librarian --help`, three or four help calls per task, and used more
+commands, tokens and time. With this skill they used none, cited the full hit token and
+every check passed. The prompts and the grader are in `evals/`.
+
 ## Things the experiments did not settle
 
 Reranking with gpt-4o-mini hurt (it added hallucinations), so no rerank step is in the

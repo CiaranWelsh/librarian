@@ -84,3 +84,42 @@ What the user sees:
 
 The confidence sentence is not optional. The user cannot see the retrieval, so the
 report is their only signal of how grounded the answer is.
+
+## A figure run
+
+The user wants a diagram of a saga rolling back for a design note. Describe the picture
+and search the figures alone (output of 2026-11-07, trimmed):
+
+```
+$ librarian query software "sequence diagram of a saga rolling back with compensating transactions" --figures --limit 3
+
+[0.691] software/figures/microservices-building-microservices#70
+  microservices-building-microservices, figure 70, page 213
+  Figure 6-7. Triggering a rollback of the entire saga
+  This is a flowchart of an order fulfillment saga and its rollback. The left column runs ...
+
+[0.690] software/figures/architecture-fundamentals-of-software-architecture#124
+  architecture-fundamentals-of-software-architecture, figure 124, page 282
+  Figure 17-12. Saga pattern compensating transactions for error conditions
+  This is an architecture block diagram of a saga patt...
+
+[0.673] software/figures/architecture-software-architecture-the-hard-parts#174
+  architecture-software-architecture-the-hard-parts, figure 174, page 345
+  Figure 12-4. A successful orchestrated transactional Epic Saga using a compensating transaction
+  A block diagram of an orchestra...
+
+confidence: WEAK (0.69)  [top 0.691, margin 0.002, fragments 0%]
+```
+
+Three books each drew the idea, which is why the margin is 0.002 and the label `WEAK`.
+The descriptions decide: the first is the rollback as a flow, the second a block diagram
+of the compensating calls. Save the one that fits and look at it before citing it:
+
+```
+$ librarian figure "software/figures/microservices-building-microservices#70" --out notes/saga-rollback.jpg
+notes/saga-rollback.jpg
+```
+
+Then the report names the work, figure and page: Newman, *Building Microservices*,
+figure 6-7, page 213 (`software/figures/microservices-building-microservices#70`), saved
+at `notes/saga-rollback.jpg`.
