@@ -1,5 +1,5 @@
 //! v1 end-to-end suite. One journey per test, all driven through a small set
-//! of harnesses that hide CLI/MCP/Qdrant infrastructure behind domain-meaningful
+//! of harnesses that hide CLI/Qdrant infrastructure behind domain-meaningful
 //! methods.
 //!
 //! These tests treat the CLI binary as the system under test. State for the
@@ -14,24 +14,10 @@ mod harness {
     use adapter_indexer_qdrant::QdrantIndexer;
     use assert_cmd::Command;
     use librarian_domain::{Indexer, SourceId};
-    use serde_json::{json, Value};
-    use std::io::{BufRead, BufReader, Write};
-    use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 
     /// Resolve the test Qdrant URL from the env or the local default.
     pub fn qdrant_url() -> String {
         std::env::var("LIBRARIAN_QDRANT_URL").unwrap_or_else(|_| "http://localhost:6533".into())
-    }
-
-    /// Locate the `librarian-collection` binary by walking up from the test
-    /// executable's location (target/debug/deps → target/debug).
-    pub fn collection_bin() -> PathBuf {
-        let exe = std::env::current_exe().expect("current_exe");
-        exe.parent()
-            .expect("deps")
-            .parent()
-            .expect("debug")
-            .join("librarian-collection")
     }
 
     fn unique_label(label: &str) -> String {
@@ -60,28 +46,17 @@ mod harness {
     }
 
     #[derive(Debug)]
-    #[allow(dead_code)]
-    pub struct FleetEntry {
-        pub name: String,
-        pub status: String,
-        pub port: u16,
-        pub pid: Option<i32>,
-    }
-
-    #[derive(Debug)]
     pub struct SnapshotId(pub String);
 
     // ─── LibrarianHarness ────────────────────────────────────────────────
 
-    /// Wraps the `librarian` binary. Owns its tempdir, config, fleet registry,
-    /// and unique Qdrant collection name. Drop = teardown of fs state; the
-    /// Qdrant collection itself uses unique nanos-suffix names so concurrent
-    /// runs don't collide.
+    /// Wraps the `librarian` binary. Owns its tempdir, config and unique Qdrant
+    /// collection name. Drop = teardown of fs state; the Qdrant collection
+    /// itself uses unique nanos-suffix names so concurrent runs don't collide.
     pub struct LibrarianHarness {
         pub workdir: TempDir,
         pub collection: String,
         pub config: PathBuf,
-        pub fleet_db: PathBuf,
         pub embedder_dim: usize,
     }
 
@@ -96,14 +71,12 @@ mod harness {
 
             let workdir = TempDir::new().ok()?;
             let collection = unique_label(&format!("librarian-e2e-{label}"));
-            let fleet_db = workdir.path().join("fleet.sqlite");
             let config = Self::write_config(workdir.path(), &collection);
 
             Some(Self {
                 workdir,
                 collection,
                 config,
-                fleet_db,
                 embedder_dim: 32,
             })
         }
@@ -143,10 +116,7 @@ retention = 5
         }
 
         fn cli(&self) -> Command {
-            let mut c = Command::cargo_bin("librarian").unwrap();
-            c.env("LIBRARIAN_FLEET_DB", &self.fleet_db)
-                .env("LIBRARIAN_COLLECTION_BIN", collection_bin());
-            c
+            Command::cargo_bin("librarian").unwrap()
         }
 
         // ── CLI journeys ────────────────────────────────────────────────
@@ -249,67 +219,6 @@ retention = 5
             Ok(())
         }
 
-        // ── Fleet journeys ──────────────────────────────────────────────
-
-        pub fn fleet_start(&self, name: &str) -> Result<(), String> {
-            let out = self
-                .cli()
-                .args(["start", name, "--config"])
-                .arg(&self.config)
-                .output()
-                .map_err(|e| e.to_string())?;
-            if !out.status.success() {
-                return Err(String::from_utf8_lossy(&out.stderr).to_string());
-            }
-            Ok(())
-        }
-
-        pub fn fleet_stop(&self, name: &str) -> Result<(), String> {
-            let out = self
-                .cli()
-                .args(["stop", name])
-                .output()
-                .map_err(|e| e.to_string())?;
-            if !out.status.success() {
-                return Err(String::from_utf8_lossy(&out.stderr).to_string());
-            }
-            Ok(())
-        }
-
-        pub fn fleet_list(&self) -> Result<Vec<FleetEntry>, String> {
-            let out = self
-                .cli()
-                .arg("status")
-                .output()
-                .map_err(|e| e.to_string())?;
-            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-            let mut entries = Vec::new();
-            for line in stdout.lines() {
-                if line.starts_with('(') {
-                    continue;
-                }
-                if let Some(name) = line.split('\t').next() {
-                    let port: u16 = parse_after(line, "port=").parse().unwrap_or(0);
-                    let status = line
-                        .split('\t')
-                        .find_map(|p| p.strip_prefix("status="))
-                        .unwrap_or("")
-                        .to_string();
-                    let pid = line
-                        .split('\t')
-                        .find_map(|p| p.strip_prefix("pid="))
-                        .and_then(|s| s.parse().ok());
-                    entries.push(FleetEntry {
-                        name: name.to_string(),
-                        status,
-                        port,
-                        pid,
-                    });
-                }
-            }
-            Ok(entries)
-        }
-
         // ── State setup / inspection (direct, not through CLI) ──────────
 
         pub fn probe(&self) -> QdrantProbe {
@@ -346,103 +255,6 @@ retention = 5
             let _ = self
                 .indexer
                 .delete_by_source_id(&SourceId(source_id.into()));
-        }
-    }
-
-    // ─── McpHarness ──────────────────────────────────────────────────────
-
-    pub struct McpHarness {
-        child: Child,
-        stdin: ChildStdin,
-        stdout: BufReader<ChildStdout>,
-    }
-
-    #[derive(Debug)]
-    #[allow(dead_code)]
-    pub struct McpHit {
-        pub source_id: String,
-        pub chunk_index: u32,
-        pub text: String,
-    }
-
-    impl McpHarness {
-        pub fn spawn(config: &Path) -> Self {
-            let mut child = std::process::Command::new(collection_bin())
-                .arg("--config")
-                .arg(config)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .expect("spawn librarian-collection");
-            let stdin = child.stdin.take().unwrap();
-            let stdout = BufReader::new(child.stdout.take().unwrap());
-            Self {
-                child,
-                stdin,
-                stdout,
-            }
-        }
-
-        fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
-            let req = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
-            writeln!(self.stdin, "{req}").unwrap();
-            self.stdin.flush().unwrap();
-            let mut line = String::new();
-            self.stdout.read_line(&mut line).unwrap();
-            serde_json::from_str(&line).unwrap()
-        }
-
-        pub fn search(&mut self, query: &str, k: u64) -> Vec<McpHit> {
-            let resp = self.request(
-                1,
-                "tools/call",
-                json!({
-                    "name":"search","arguments":{"query":query,"k":k}
-                }),
-            );
-            let body = resp["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap_or("{}");
-            let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-            parsed["hits"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|h| McpHit {
-                    source_id: h["source_id"].as_str().unwrap_or("").to_string(),
-                    chunk_index: h["chunk_index"].as_u64().unwrap_or(0) as u32,
-                    text: h["text"].as_str().unwrap_or("").to_string(),
-                })
-                .collect()
-        }
-
-        pub fn list_documents(&mut self) -> Vec<String> {
-            let resp = self.request(
-                2,
-                "tools/call",
-                json!({
-                    "name":"list_documents","arguments":{}
-                }),
-            );
-            let body = resp["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap_or("{}");
-            let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-            parsed["documents"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|d| d["source_id"].as_str().unwrap_or("").to_string())
-                .collect()
-        }
-    }
-
-    impl Drop for McpHarness {
-        fn drop(&mut self) {
-            let _ = self.child.wait();
         }
     }
 
@@ -662,59 +474,4 @@ fn e2e_snapshot_retention_prunes_old_files_on_nas() {
 
     let on_nas = std::fs::read_dir(h.nas_dir()).unwrap().count();
     assert_eq!(on_nas, 2, "retention=2 leaves 2 snapshot files");
-}
-
-// ─── J7: Fleet lifecycle ─────────────────────────────────────────────────
-
-#[test]
-fn e2e_fleet_start_status_stop_walks_lifecycle() {
-    let Some(h) = LibrarianHarness::fresh("fleet") else {
-        eprintln!("skip: no Qdrant");
-        return;
-    };
-
-    h.fleet_start("primary").expect("start");
-    let entries = h.fleet_list().expect("list");
-    let primary = entries
-        .iter()
-        .find(|e| e.name == "primary")
-        .expect("primary present");
-    assert_eq!(primary.status, "running");
-    assert!(primary.pid.is_some());
-
-    h.fleet_stop("primary").expect("stop");
-    let entries_after = h.fleet_list().expect("list 2");
-    let primary_after = entries_after
-        .iter()
-        .find(|e| e.name == "primary")
-        .expect("still listed");
-    assert_eq!(primary_after.status, "stopped");
-}
-
-// ─── J8: MCP search ──────────────────────────────────────────────────────
-
-#[test]
-fn e2e_mcp_search_returns_relevant_hits_for_ingested_text() {
-    let Some(h) = LibrarianHarness::fresh("mcp") else {
-        eprintln!("skip: no Qdrant");
-        return;
-    };
-    let fixtures = FixtureBuilder::new()
-        .with_file(
-            "dragon.txt",
-            "the dragon was huge\n\nthe knight was brave\n\nthe king was nervous",
-        )
-        .write_to(h.workdir.path());
-    h.ingest(&fixtures).expect("ingest");
-
-    let mut mcp = McpHarness::spawn(&h.config);
-
-    let hits = mcp.search("dragon", 3);
-    assert!(!hits.is_empty(), "MCP search returned at least one hit");
-
-    let docs = mcp.list_documents();
-    assert!(
-        docs.iter().any(|s| s.contains("dragon.txt")),
-        "list_documents reflects ingest"
-    );
 }

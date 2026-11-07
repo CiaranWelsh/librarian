@@ -6,7 +6,7 @@ How to operate librarian against the real corpora (slice 018).
 
 - Qdrant container running on Turbo: `docker run -d -p 6333:6333 -p 6334:6334 -v /var/lib/qdrant:/qdrant/storage qdrant/qdrant:latest` (the Rust client uses gRPC on 6334; 6333 is REST/UI).
 - NAS reachable from Turbo (HTTPS or SCP target). Path mounted at `/mnt/nas/librarian/`.
-- `librarian` and `librarian-collection` binaries on PATH (`cargo install --path crates/cli && cargo install --path crates/server`).
+- `librarian` and `librarian-serve` binaries on PATH (`cargo install --path crates/cli && cargo install --path crates/query-daemon`).
 - API keys exported: `OPENAI_API_KEY` for the text embedder; `VOYAGE_API_KEY` if using the code embedder family.
 
 ## Configs (one folder per collection)
@@ -84,15 +84,10 @@ sqlite3 /var/lib/librarian/particle-physics/manifest.sqlite \
 
 The CLI's v1 dispatch only wires the single-vector path. To populate the `code` named vector slot for HEP code, use the dual-vector pipeline directly via a small driver script (see `crates/adapter-indexer-qdrant/tests/named_vectors.rs` for the shape) or wait for the runner-level dual-vector wiring (post-v1).
 
-## Phase 4 — fleet up on Turbo
+## Phase 4 — query daemon up on Turbo
 
-```bash
-librarian start software        --config ~/.librarian/software/pdf.toml
-librarian start particle-physics --config ~/.librarian/particle-physics/pdf.toml
-librarian status                # ports listed; uptime ticks
-```
-
-Each `librarian-collection` exposes the MCP tools `search` / `list_documents` / `get_extract` over stdio for connecting clients.
+Start `librarian-serve` as `docs/runbooks/query-daemon.md` describes. It serves every
+collection over HTTP, and `librarian query` and `librarian extract` are its clients.
 
 ## Phase 5 — snapshots + retention
 
@@ -117,7 +112,7 @@ librarian status --config ~/.librarian/software/pdf.toml   # points should match
 
 ## Smoke queries from Mac
 
-Once the fleet is up on Turbo, point Claude Code (or any MCP client) at the running collections and try a few hand-crafted queries. Slice 018 acceptance is "interactive-time results across the three collections" — there is no hard latency budget in v1.
+Once the daemon is up on Turbo, run a few hand-crafted `librarian query` searches against each collection. Slice 018 acceptance is "interactive-time results across the three collections" — there is no hard latency budget in v1.
 
 ## What's deferred past v1
 

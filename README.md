@@ -2,8 +2,8 @@
 
 Build queryable, Qdrant-backed **collections** from heterogeneous source material —
 books, papers, code, and (later) multimodal content. One collection per subject area.
-Each collection is exposed through an MCP server for use from Claude Code or any
-other MCP client.
+Every collection is searched through the `librarian` CLI, a thin client over the
+query daemon.
 
 **Status:** skeleton, pre-implementation. Architecture and requirements under
 [`docs/`](docs/).
@@ -32,7 +32,6 @@ src/librarian/
     indexers/            vectors -> Qdrant
   manifest/              SQLite-backed state
   cache/                 content-addressed artifact storage
-  server/                MCP server — one per collection
   cli/                   `librarian` entry point
 tests/
 ```

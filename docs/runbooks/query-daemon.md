@@ -1,8 +1,7 @@
 # Runbook: query daemon (`librarian-serve`)
 
 A single stateless HTTP service that fronts all qdrant collections. The CLI
-(`librarian query`) and the MCP server (`librarian-collection`) are thin clients
-over its HTTP API. Design: ADR-0005.
+(`librarian query`) is a thin client over its HTTP API. Design: ADR-0005.
 
 ## Config
 
