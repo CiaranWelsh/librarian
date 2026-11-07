@@ -5,12 +5,14 @@
 use adapter_cache_fs::FsCache;
 use adapter_chunker_blankline::{BlankLineChunkError, BlankLineChunker};
 use adapter_chunker_code::CodeChunker;
+use adapter_chunker_figure::FigureChunker;
 use adapter_chunker_recursive::{RecursiveChunkError, RecursiveChunker};
 use adapter_embedder_openai::{OpenAiConfig, OpenAiEmbedder};
 use adapter_embedder_stub::StubEmbedder;
 use adapter_embedder_voyage::{VoyageConfig, VoyageEmbedder};
 use adapter_extractor_code::CodeExtractor;
 use adapter_extractor_ebook::EbookExtractor;
+use adapter_extractor_figure::FigureExtractor;
 use adapter_extractor_html::HtmlExtractor;
 use adapter_extractor_pdf::{MarkerConfig, PdfExtractor};
 use adapter_extractor_text::TextExtractor;
@@ -86,6 +88,13 @@ pub fn cmd_ingest(config_path: &Path, input: &Path) -> Result<(), String> {
             StubEmbedder::new(),
             &docs,
         )?,
+        ("figure", EmbedderConfig::Stub) => run_ingest(
+            &cfg,
+            FigureExtractor::new(),
+            FigureChunker::new(),
+            StubEmbedder::new(),
+            &docs,
+        )?,
         ("code", EmbedderConfig::Stub) => run_ingest(
             &cfg,
             CodeExtractor::new(),
@@ -149,6 +158,23 @@ pub fn cmd_ingest(config_path: &Path, input: &Path) -> Result<(), String> {
             let emb = openai(model, *dimensions, *batch_size)?;
             run_ingest(&cfg, HtmlExtractor::new(), chunker, emb, &docs)?
         }
+        (
+            "figure",
+            EmbedderConfig::Openai {
+                model,
+                dimensions,
+                batch_size,
+            },
+        ) => {
+            let emb = openai(model, *dimensions, *batch_size)?;
+            run_ingest(
+                &cfg,
+                FigureExtractor::new(),
+                FigureChunker::new(),
+                emb,
+                &docs,
+            )?
+        }
 
         (
             "text",
@@ -204,6 +230,23 @@ pub fn cmd_ingest(config_path: &Path, input: &Path) -> Result<(), String> {
         ) => {
             let emb = voyage(model, *dimensions, *batch_size)?;
             run_ingest(&cfg, HtmlExtractor::new(), chunker, emb, &docs)?
+        }
+        (
+            "figure",
+            EmbedderConfig::Voyage {
+                model,
+                dimensions,
+                batch_size,
+            },
+        ) => {
+            let emb = voyage(model, *dimensions, *batch_size)?;
+            run_ingest(
+                &cfg,
+                FigureExtractor::new(),
+                FigureChunker::new(),
+                emb,
+                &docs,
+            )?
         }
 
         (kind, _) => return Err(format!("unsupported extractor: {kind}")),

@@ -23,10 +23,15 @@ pub fn cmd_query(
     collection: &str,
     query: &str,
     limit: u64,
+    figures_only: bool,
 ) -> Result<(), String> {
     output::progress(r, &format!("searching {collection}..."));
     let started = std::time::Instant::now();
-    let res = search(d, collection, query, limit);
+    let mut body = search_body(collection, query, limit);
+    if figures_only {
+        body["content_type"] = json!("figure");
+    }
+    let res = d.post("/v1/search", &body).map_err(|e| e.to_string());
     output::progress_clear(r);
     let value = res?;
     let hits: Vec<Hit> = serde_json::from_value(value["hits"].clone())
@@ -79,13 +84,21 @@ pub fn cmd_query(
     }
 
     // Follow-up hint (terminal only): a paste-ready `extract` for the top hit, so locate->read
-    // needs no hand-assembly. To stderr, so it never pollutes piped output.
+    // needs no hand-assembly, or `figure` when the top hit is a figure. To stderr, so it never
+    // pollutes piped output.
     if r.tty {
         if let Some(top) = hits.first() {
-            let tip = format!(
-                "tip: read around it -> librarian extract {} \"{}#{}\" --context 3",
-                collection, top.source_id, top.chunk_index
-            );
+            let tip = if top.source_id.contains("/figures/") {
+                format!(
+                    "tip: save its image -> librarian figure \"{}#{}\"",
+                    top.source_id, top.chunk_index
+                )
+            } else {
+                format!(
+                    "tip: read around it -> librarian extract {} \"{}#{}\" --context 3",
+                    collection, top.source_id, top.chunk_index
+                )
+            };
             output::note(r, &output::dim(r, &tip));
         }
     }

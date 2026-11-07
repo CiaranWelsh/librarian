@@ -44,7 +44,11 @@ pub async fn spawn() -> (String, tokio::task::JoinHandle<()>) {
     }
     let svc = Arc::new(QueryService::new(Arc::new(stub), mem, 4));
     // No auth, no access log: the harness tests the query surface, not the gate.
-    let app = router(AppState { svc }, None, None);
+    let state = AppState {
+        svc,
+        corpus_root: "/data/corpus".into(),
+    };
+    let app = router(state, None, None);
     // bind() completes before we return the URL — callers never race the server
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

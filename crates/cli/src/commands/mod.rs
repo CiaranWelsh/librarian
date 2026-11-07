@@ -3,11 +3,11 @@
 pub mod add;
 pub mod audit;
 pub mod extract;
+pub mod figures;
 pub mod health;
 pub mod http;
 pub mod ingest;
 pub mod judge;
-pub mod lifecycle;
 pub mod list;
 pub mod output;
 pub mod query;

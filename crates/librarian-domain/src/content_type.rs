@@ -5,4 +5,5 @@ pub enum ContentType {
     Book,
     Paper,
     Code,
+    Figure,
 }

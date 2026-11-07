@@ -1,10 +1,7 @@
 use librarian_domain::{
-    AdapterIdentity, BookMeta, Chunk, ChunkId, ChunkPayload, Chunker, CodeMeta, ConfigHash,
-    ContentType, Document, ExtractedText, PaperMeta, Provenance, StageVersion,
+    AdapterIdentity, Chunk, ChunkId, ChunkPayload, Chunker, ConfigHash, Document, ExtractedText,
+    Provenance, StageVersion,
 };
-
-// Figure content_type isn't produced by the blank-line chunker — figures
-// originate from a separate multimodal extractor (slice 017).
 
 /// Default per-chunk character budget. Derived from the embedder limit: OpenAI
 /// `text-embedding-3-large` accepts at most 8192 tokens per input. At a
@@ -116,7 +113,7 @@ impl Chunker for BlankLineChunker {
                         source_id: doc.source_id.clone(),
                         chunk_index: idx,
                         text: window,
-                        payload: payload_for(doc, &title, span.page),
+                        payload: ChunkPayload::for_text(doc, &title, span.page),
                         provenance: Provenance::default(),
                     });
                     idx += 1;
@@ -130,36 +127,10 @@ impl Chunker for BlankLineChunker {
     }
 }
 
-fn payload_for(doc: &Document, title: &str, page: Option<u32>) -> ChunkPayload {
-    match doc.content_type {
-        ContentType::Book => ChunkPayload::Book(BookMeta {
-            title: title.to_string(),
-            author: None,
-            chapter: None,
-            section: None,
-            page,
-        }),
-        ContentType::Paper => ChunkPayload::Paper(PaperMeta {
-            title: title.to_string(),
-            authors: vec![],
-            section: None,
-            page_start: page,
-            page_end: page,
-        }),
-        ContentType::Code => ChunkPayload::Code(CodeMeta {
-            repo: None,
-            commit: None,
-            file_path: doc.path.display().to_string(),
-            language: None,
-            symbol: None,
-        }),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use librarian_domain::{ContentType, Document, SourceHash, SpanKind, TextSpan};
+    use librarian_domain::{ContentType, SourceHash, SpanKind, TextSpan};
 
     fn doc() -> Document {
         Document {

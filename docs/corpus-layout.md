@@ -32,6 +32,7 @@ Relative — never absolute — so the corpus is portable across machines.
     pdf/         <resource>.pdf                  RAW original — Marker input; not embedded directly*
     ebook/       <resource>.epub|.mobi|.azw3|.azw RAW; ingested in place by the ebook extractor
     html/        <resource>.html|.htm            RAW; ingested in place by the html extractor
+    figures.sqlite                               FIGURES taken from pdf/, see "Figures" below
 ```
 
 \*Except a handful of legacy PDFs ingested raw before this convention (see Migration note).
@@ -45,6 +46,7 @@ Relative — never absolute — so the corpus is portable across machines.
 | `pdf/` | (pdf→Marker) | `.pdf` | NO — extracted to `markdown/` first |
 | `ebook/` | ebook | `.epub .mobi .azw3 .azw` | in place |
 | `html/` | html | `.html .htm` | in place |
+| `figures.sqlite` | figure | one SQLite file | YES, one chunk per figure |
 
 ## Extraction policy — match effort to source fidelity
 
@@ -65,6 +67,24 @@ The shelf/topic prefix is **kept** in the slug (e.g. `networking-bonaventure`,
 `content_type ∈ {book, paper, code}` is a **payload field, indexed in Qdrant** — filter on it
 at query time. Do NOT create `pdf/books/` vs `pdf/papers/` dirs: that duplicates a fact that
 already lives (and is queryable) in the payload, and the dir/payload can then disagree.
+
+## Figures
+
+Each corpus keeps its figures in one database, `<corpus>/figures.sqlite`, and nowhere else,
+so no image ever sits as a loose file beside the markdown. A row is one figure from a PDF in
+`pdf/`: the work's slug, the figure's number (1, 2, 3 in reading order within the work), its
+page, its caption, a written description and the image itself.
+
+`librarian figures build` fills the store from the PDFs with Marker, and
+`librarian figures describe` writes the descriptions with Claude Code. Both are offline
+steps, as Marker's text extraction is.
+
+The search index finds a figure by its text, so the figure extractor ingests each work's
+figures as one source with one chunk per figure. That source's id is
+`<corpus>/figures/<resource>`, which names the work inside `figures.sqlite` rather than a
+file, and its chunk index is the figure's number. A hit such as
+`software/figures/architecture-domain-driven-design#12` is therefore figure 12 of that book,
+and `librarian figure` fetches its image. The payload's `content_type` is `figure`.
 
 ## Migration note (2026-06-13)
 

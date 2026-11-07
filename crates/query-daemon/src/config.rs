@@ -1,5 +1,6 @@
 //! Daemon config + runtime-chosen embedder via enum dispatch (no `Box<dyn>`).
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use adapter_embedder_openai::{OpenAiConfig, OpenAiEmbedder};
@@ -24,6 +25,13 @@ pub struct DaemonConfig {
     /// JSONL access log (traffic monitoring). Absent = no logging.
     #[serde(default)]
     pub access_log: Option<AccessLogCfg>,
+    /// The corpus whose `<collection>/figures.sqlite` stores serve `/v1/figure`.
+    #[serde(default = "default_corpus_root")]
+    pub corpus_root: PathBuf,
+}
+
+fn default_corpus_root() -> PathBuf {
+    "/data/corpus".into()
 }
 
 #[derive(Debug, Deserialize)]

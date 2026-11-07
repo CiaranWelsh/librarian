@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::content_type::ContentType;
+use crate::document::Document;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BookMeta {
     pub title: String,
@@ -47,6 +50,42 @@ pub enum ChunkPayload {
     Paper(PaperMeta),
     Code(CodeMeta),
     Figure(FigureMeta),
+}
+
+impl ChunkPayload {
+    /// The payload a text chunker gives each chunk of `doc`: its content type's metadata,
+    /// titled `title`, from the page its text came from.
+    pub fn for_text(doc: &Document, title: &str, page: Option<u32>) -> Self {
+        match doc.content_type {
+            ContentType::Book => Self::Book(BookMeta {
+                title: title.to_string(),
+                author: None,
+                chapter: None,
+                section: None,
+                page,
+            }),
+            ContentType::Paper => Self::Paper(PaperMeta {
+                title: title.to_string(),
+                authors: vec![],
+                section: None,
+                page_start: page,
+                page_end: page,
+            }),
+            ContentType::Code => Self::Code(CodeMeta {
+                repo: None,
+                commit: None,
+                file_path: doc.path.display().to_string(),
+                language: None,
+                symbol: None,
+            }),
+            ContentType::Figure => Self::Figure(FigureMeta {
+                paper_title: Some(title.to_string()),
+                caption: String::new(),
+                page,
+                figure_number: None,
+            }),
+        }
+    }
 }
 
 #[cfg(test)]

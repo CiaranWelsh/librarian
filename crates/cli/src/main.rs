@@ -9,7 +9,6 @@ mod client_config;
 mod commands;
 mod config;
 mod docs;
-mod fleet;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::{generate, Shell};
@@ -18,17 +17,17 @@ use std::process::ExitCode;
 
 use commands::audit::cmd_audit;
 use commands::extract::cmd_extract;
+use commands::figures::{cmd_figure, cmd_figures_build, cmd_figures_describe, DescriptionModel};
 use commands::health::cmd_health;
 use commands::http::Daemon;
 use commands::ingest::cmd_ingest;
 use commands::judge::cmd_judge;
-use commands::lifecycle::{cmd_restart, cmd_start, cmd_stop};
 use commands::list::cmd_list;
 use commands::output::Render;
 use commands::query::cmd_query;
 use commands::remove::cmd_remove;
 use commands::snapshot::{cmd_restore, cmd_snapshot};
-use commands::status::{cmd_fleet_status, cmd_status_collection};
+use commands::status::cmd_status_collection;
 
 const ABOUT: &str =
     "Search and read the librarian reference corpus (a vector-DB RAG over your books and papers).";
@@ -38,10 +37,14 @@ Examples:
   librarian query software \"how does hexagonal architecture work?\"
   librarian extract software \"book.epub#3950\" --context 5
   librarian query particle-physics \"time of arrival calibration\" --json | jq
+  librarian query software \"flowchart of a saga rolling back\" --figures
+  librarian figure \"software/figures/microservices-building-microservices#70\"
 
 Workflow (locate, then read):
   1. `query` a collection to find relevant chunks (each hit is <source_id>#<index>)
   2. paste a hit token into `extract` to read the passage around it
+  3. for a diagram or picture, `query --figures` searches the figures alone, and
+     `figure` saves a hit's image to a file
 
 Tip: set LIBRARIAN_DAEMON=http://turbo:6700 once to skip --daemon on every call.";
 
@@ -72,6 +75,11 @@ enum Cmd {
         config: PathBuf,
         input: PathBuf,
     },
+    /// Build and maintain a collection's figure store (`<corpus>/figures.sqlite`).
+    Figures {
+        #[command(subcommand)]
+        action: FiguresCmd,
+    },
     /// Read-only quality audit of an already-ingested collection (ADR-0006).
     Audit {
         #[arg(long)]
@@ -84,11 +92,10 @@ enum Cmd {
         #[arg(long = "source-id")]
         source_id: String,
     },
-    /// Without --config: fleet status (all collections in registry).
-    /// With --config: single-collection point count + manifest summary.
+    /// A collection's point count and manifest summary.
     Status {
         #[arg(long)]
-        config: Option<PathBuf>,
+        config: PathBuf,
     },
     /// Snapshot the collection.
     Snapshot {
@@ -100,20 +107,6 @@ enum Cmd {
         #[arg(long)]
         config: PathBuf,
         snapshot_id: String,
-    },
-    /// Start a per-collection MCP server, registered under `name`.
-    Start {
-        name: String,
-        #[arg(long)]
-        config: PathBuf,
-    },
-    /// Stop a registered MCP server by name.
-    Stop { name: String },
-    /// Restart a registered MCP server by name.
-    Restart {
-        name: String,
-        #[arg(long)]
-        config: PathBuf,
     },
     /// List the collections the daemon serves, with document and chunk counts.
     List {
@@ -138,6 +131,9 @@ enum Cmd {
         /// Max hits to return [default: 5].
         #[arg(short = 'n', long)]
         limit: Option<u64>,
+        /// Search figures only; open a hit with `librarian figure`.
+        #[arg(long)]
+        figures: bool,
         /// Daemon base URL (overrides $LIBRARIAN_DAEMON and config; default http://localhost:6700).
         #[arg(long)]
         daemon: Option<String>,
@@ -165,6 +161,23 @@ enum Cmd {
         /// Explicit window end (exclusive); defaults to start + 20.
         #[arg(long)]
         end: Option<u32>,
+        /// Daemon base URL (overrides $LIBRARIAN_DAEMON and config).
+        #[arg(long)]
+        daemon: Option<String>,
+        /// Request timeout in seconds [default: 30].
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+    /// Save the image of a figure hit and print where it went.
+    #[command(
+        after_help = "Example:\n  librarian figure \"software/figures/architecture-designing-software-architectures#4\""
+    )]
+    Figure {
+        /// A figure hit's token, `<collection>/figures/<resource>#<number>`.
+        source: String,
+        /// File to write [default: `<resource>-figure-<number>.<jpg|png>` here].
+        #[arg(long)]
+        out: Option<PathBuf>,
         /// Daemon base URL (overrides $LIBRARIAN_DAEMON and config).
         #[arg(long)]
         daemon: Option<String>,
@@ -250,23 +263,67 @@ enum Cmd {
     },
 }
 
+#[derive(Subcommand, Debug)]
+enum FiguresCmd {
+    /// Extract the figures of a PDF, or of every PDF under a folder, with marker.
+    Build {
+        #[arg(long)]
+        config: PathBuf,
+        /// A PDF in `<corpus>/pdf/`, or that folder.
+        input: PathBuf,
+        /// Extract PDFs already in the store again, replacing their figures.
+        #[arg(long)]
+        rebuild: bool,
+    },
+    /// Describe each figure that has no description, with Claude Code on your subscription.
+    Describe {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, value_enum, default_value_t = DescriptionModel::Sonnet)]
+        model: DescriptionModel,
+        /// Describe only this many figures, spread evenly through the undescribed ones.
+        #[arg(long)]
+        sample: Option<usize>,
+        /// Write the descriptions to this JSONL file instead of the store, to compare models.
+        #[arg(long)]
+        trial_out: Option<PathBuf>,
+        /// How many Claude Code calls run at once.
+        #[arg(long, default_value_t = 1)]
+        workers: usize,
+    },
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let render = Render::resolve(cli.json, cli.no_color, cli.quiet, cli.verbose);
     let result = match cli.cmd {
         Cmd::Ingest { config, input } => cmd_ingest(&config, &input),
+        Cmd::Figures {
+            action:
+                FiguresCmd::Build {
+                    config,
+                    input,
+                    rebuild,
+                },
+        } => cmd_figures_build(&config, &input, rebuild),
+        Cmd::Figures {
+            action:
+                FiguresCmd::Describe {
+                    config,
+                    model,
+                    sample,
+                    trial_out,
+                    workers,
+                },
+        } => cmd_figures_describe(&config, model, sample, trial_out.as_deref(), workers),
         Cmd::Audit { config } => cmd_audit(&config),
         Cmd::Remove { config, source_id } => cmd_remove(&config, &source_id),
-        Cmd::Status { config: Some(c) } => cmd_status_collection(&c),
-        Cmd::Status { config: None } => cmd_fleet_status(),
+        Cmd::Status { config } => cmd_status_collection(&config),
         Cmd::Snapshot { config } => cmd_snapshot(&config),
         Cmd::Restore {
             config,
             snapshot_id,
         } => cmd_restore(&config, &snapshot_id),
-        Cmd::Start { name, config } => cmd_start(&name, &config),
-        Cmd::Stop { name } => cmd_stop(&name),
-        Cmd::Restart { name, config } => cmd_restart(&name, &config),
         Cmd::List { daemon, timeout } => {
             let cfg = client_config::ClientConfig::load();
             let d = Daemon::new(
@@ -279,6 +336,7 @@ fn main() -> ExitCode {
             collection,
             query,
             limit,
+            figures,
             daemon,
             timeout,
         } => {
@@ -287,7 +345,8 @@ fn main() -> ExitCode {
                 &cfg.resolve_daemon(daemon.as_deref()),
                 cfg.resolve_timeout(timeout),
             );
-            cmd_query(&d, render, &collection, &query, cfg.resolve_limit(limit, 5))
+            let limit = cfg.resolve_limit(limit, 5);
+            cmd_query(&d, render, &collection, &query, limit, figures)
         }
         Cmd::Extract {
             collection,
@@ -304,6 +363,19 @@ fn main() -> ExitCode {
                 cfg.resolve_timeout(timeout),
             );
             cmd_extract(&d, render, &collection, &source, context, start, end)
+        }
+        Cmd::Figure {
+            source,
+            out,
+            daemon,
+            timeout,
+        } => {
+            let cfg = client_config::ClientConfig::load();
+            let d = Daemon::new(
+                &cfg.resolve_daemon(daemon.as_deref()),
+                cfg.resolve_timeout(timeout),
+            );
+            cmd_figure(&d, &source, out.as_deref())
         }
         Cmd::Health {
             collection,

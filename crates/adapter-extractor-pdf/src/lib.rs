@@ -2,6 +2,7 @@
 
 mod error;
 mod extractor;
+mod figures;
 
 pub use error::PdfExtractError;
 pub use extractor::{MarkerConfig, PdfExtractor};

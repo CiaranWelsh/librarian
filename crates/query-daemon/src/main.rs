@@ -49,7 +49,11 @@ fn run() -> Result<(), String> {
         .access_log
         .as_ref()
         .map(|c| Arc::new(AccessLog::new(PathBuf::from(&c.path), c.queries)));
-    let app = router(AppState { svc: Arc::new(svc) }, Some(auth), access);
+    let state = AppState {
+        svc: Arc::new(svc),
+        corpus_root: cfg.corpus_root,
+    };
+    let app = router(state, Some(auth), access);
 
     let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     rt.block_on(async move {

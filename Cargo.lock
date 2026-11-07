@@ -36,6 +36,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "adapter-chunker-figure"
+version = "1.0.0"
+dependencies = [
+ "figure-store",
+ "librarian-domain",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "adapter-chunker-recursive"
 version = "1.0.0"
 dependencies = [
@@ -112,6 +121,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "adapter-extractor-figure"
+version = "1.0.0"
+dependencies = [
+ "figure-store",
+ "librarian-domain",
+ "tempfile",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "adapter-extractor-html"
 version = "1.0.0"
 dependencies = [
@@ -125,7 +144,10 @@ dependencies = [
 name = "adapter-extractor-pdf"
 version = "1.0.0"
 dependencies = [
+ "base64",
+ "figure-store",
  "librarian-domain",
+ "serde_json",
  "tempfile",
  "thiserror 1.0.69",
 ]
@@ -735,6 +757,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f1f227452a390804cdb637b74a86990f2a7d7ba4b7d5693aac9b4dd6defd8d6"
 
 [[package]]
+name = "figure-store"
+version = "1.0.0"
+dependencies = [
+ "hex",
+ "librarian-domain",
+ "rusqlite",
+ "sha2",
+ "tempfile",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1336,6 +1370,7 @@ dependencies = [
  "adapter-cache-fs",
  "adapter-chunker-blankline",
  "adapter-chunker-code",
+ "adapter-chunker-figure",
  "adapter-chunker-recursive",
  "adapter-embedder-fallback",
  "adapter-embedder-openai",
@@ -1343,6 +1378,7 @@ dependencies = [
  "adapter-embedder-voyage",
  "adapter-extractor-code",
  "adapter-extractor-ebook",
+ "adapter-extractor-figure",
  "adapter-extractor-html",
  "adapter-extractor-pdf",
  "adapter-extractor-text",
@@ -1352,15 +1388,15 @@ dependencies = [
  "assert_cmd",
  "clap",
  "clap_complete",
+ "figure-store",
  "hex",
- "libc",
  "librarian-domain",
  "librarian-runner",
  "mockito",
  "predicates",
  "query-daemon",
+ "regex",
  "reqwest",
- "rusqlite",
  "serde",
  "serde_json",
  "sha2",
@@ -1401,21 +1437,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
-]
-
-[[package]]
-name = "librarian-server"
-version = "1.0.0"
-dependencies = [
- "clap",
- "query-daemon",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "toml",
 ]
 
 [[package]]
@@ -1801,6 +1822,7 @@ dependencies = [
  "adapter-indexer-mem",
  "adapter-indexer-qdrant",
  "axum",
+ "figure-store",
  "librarian-domain",
  "query-core",
  "reqwest",

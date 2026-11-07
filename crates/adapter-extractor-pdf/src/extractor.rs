@@ -78,14 +78,36 @@ impl PdfExtractor {
     }
 }
 
+/// What a marker run writes into its output directory.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum MarkerOutput {
+    /// `<stem>/<stem>.md`, the text for ingest.
+    Markdown,
+    /// `<stem>/<stem>.json`, every block with its page and bounding box, figures with
+    /// their images. OCR is off because only the layout is wanted.
+    FigureJson,
+}
+
 /// Assemble the marker argv. Pure so the flag set is unit-testable.
-fn marker_args(cfg: &MarkerConfig, pdf: &Path, out_dir: &Path) -> Vec<OsString> {
+pub(crate) fn marker_args(
+    cfg: &MarkerConfig,
+    output: MarkerOutput,
+    pdf: &Path,
+    out_dir: &Path,
+) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
         pdf.as_os_str().to_os_string(),
         "--output_dir".into(),
         out_dir.as_os_str().to_os_string(),
-        "--disable_image_extraction".into(),
     ];
+    match output {
+        MarkerOutput::Markdown => args.push("--disable_image_extraction".into()),
+        MarkerOutput::FigureJson => args.extend([
+            "--output_format".into(),
+            "json".into(),
+            "--disable_ocr".into(),
+        ]),
+    }
     let flags = [
         ("--recognition_batch_size", cfg.recognition_batch_size),
         ("--detection_batch_size", cfg.detection_batch_size),
@@ -99,6 +121,48 @@ fn marker_args(cfg: &MarkerConfig, pdf: &Path, out_dir: &Path) -> Vec<OsString> 
         }
     }
     args
+}
+
+/// The file name marker gives its output folder and files.
+pub(crate) fn pdf_stem(pdf: &Path) -> Result<&str, PdfExtractError> {
+    pdf.file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| PdfExtractError::Marker("non-UTF-8 pdf filename".into()))
+}
+
+impl PdfExtractor {
+    pub(crate) fn run_marker(
+        &self,
+        output: MarkerOutput,
+        pdf: &Path,
+        out_dir: &Path,
+    ) -> Result<(), PdfExtractError> {
+        let mut cmd = Command::new(&self.marker_bin);
+        cmd.args(marker_args(&self.config, output, pdf, out_dir));
+        if let Some(dev) = &self.config.device {
+            cmd.env("TORCH_DEVICE", dev);
+        }
+        let result = cmd.output().map_err(PdfExtractError::Io)?;
+        if result.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        // Tail of stderr — marker logs are noisy on the way down.
+        let tail: String = stderr
+            .lines()
+            .rev()
+            .take(8)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(" | ");
+        Err(PdfExtractError::Marker(format!(
+            "exit {:?}: {}",
+            result.status.code(),
+            tail
+        )))
+    }
 }
 
 impl AdapterIdentity for PdfExtractor {
@@ -123,11 +187,7 @@ impl Extractor for PdfExtractor {
     type Error = PdfExtractError;
 
     fn extract(&self, doc: &Document) -> Result<ExtractedText, Self::Error> {
-        let stem = doc
-            .path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or_else(|| PdfExtractError::Marker("non-UTF-8 pdf filename".into()))?;
+        let stem = pdf_stem(&doc.path)?;
 
         // Durable mode writes where configured; otherwise a tempdir that must
         // outlive the read below.
@@ -152,31 +212,7 @@ impl Extractor for PdfExtractor {
         // hot path twice for the same file (issue 029).
         let reuse = self.config.output_dir.is_some() && md_path.exists();
         if !reuse {
-            let mut cmd = Command::new(&self.marker_bin);
-            cmd.args(marker_args(&self.config, &doc.path, &out_dir));
-            if let Some(dev) = &self.config.device {
-                cmd.env("TORCH_DEVICE", dev);
-            }
-            let output = cmd.output().map_err(PdfExtractError::Io)?;
-
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                // Tail of stderr — marker logs are noisy on the way down.
-                let tail: String = stderr
-                    .lines()
-                    .rev()
-                    .take(8)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect::<Vec<_>>()
-                    .join(" | ");
-                return Err(PdfExtractError::Marker(format!(
-                    "exit {:?}: {}",
-                    output.status.code(),
-                    tail
-                )));
-            }
+            self.run_marker(MarkerOutput::Markdown, &doc.path, &out_dir)?;
         }
 
         let body = std::fs::read_to_string(&md_path).map_err(PdfExtractError::Io)?;
@@ -210,6 +246,7 @@ mod tests {
     fn marker_args_defaults_are_minimal() {
         let args = s(&marker_args(
             &MarkerConfig::default(),
+            MarkerOutput::Markdown,
             Path::new("/x/Book.pdf"),
             Path::new("/out"),
         ));
@@ -225,6 +262,27 @@ mod tests {
     }
 
     #[test]
+    fn figure_mode_asks_for_json_with_images_and_no_ocr() {
+        let args = s(&marker_args(
+            &MarkerConfig::default(),
+            MarkerOutput::FigureJson,
+            Path::new("/x/Book.pdf"),
+            Path::new("/out"),
+        ));
+        assert_eq!(
+            args,
+            vec![
+                "/x/Book.pdf",
+                "--output_dir",
+                "/out",
+                "--output_format",
+                "json",
+                "--disable_ocr"
+            ]
+        );
+    }
+
+    #[test]
     fn marker_args_full_config_emits_all_flags() {
         let cfg = MarkerConfig {
             device: Some("cuda".into()), // device is env, not argv
@@ -234,7 +292,12 @@ mod tests {
             table_rec_batch_size: Some(4),
             output_dir: None,
         };
-        let args = s(&marker_args(&cfg, Path::new("/x/B.pdf"), Path::new("/o")));
+        let args = s(&marker_args(
+            &cfg,
+            MarkerOutput::Markdown,
+            Path::new("/x/B.pdf"),
+            Path::new("/o"),
+        ));
         for pair in [
             ["--recognition_batch_size", "1"],
             ["--detection_batch_size", "2"],

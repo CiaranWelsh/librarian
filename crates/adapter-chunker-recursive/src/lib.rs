@@ -10,8 +10,8 @@ pub mod markdown;
 pub mod recursive;
 
 use librarian_domain::{
-    AdapterIdentity, BookMeta, Chunk, ChunkId, ChunkPayload, Chunker, CodeMeta, ConfigHash,
-    ContentType, Document, ExtractedText, PaperMeta, Provenance, StageVersion,
+    AdapterIdentity, Chunk, ChunkId, ChunkPayload, Chunker, ConfigHash, Document, ExtractedText,
+    Provenance, StageVersion,
 };
 
 /// Field-standard defaults from the experiment series (~512 tokens ≈ 2000 chars, ~10% overlap).
@@ -97,34 +97,6 @@ impl Chunker for RecursiveChunker {
     }
 }
 
-/// Build the typed `ChunkPayload` for `doc`'s content type. Title is the file stem; `page`
-/// is the originating span's page (when the source tracks pages, e.g. PDFs).
-fn payload_for(doc: &Document, title: &str, page: Option<u32>) -> ChunkPayload {
-    match doc.content_type {
-        ContentType::Book => ChunkPayload::Book(BookMeta {
-            title: title.to_string(),
-            author: None,
-            chapter: None,
-            section: None,
-            page,
-        }),
-        ContentType::Paper => ChunkPayload::Paper(PaperMeta {
-            title: title.to_string(),
-            authors: vec![],
-            section: None,
-            page_start: page,
-            page_end: page,
-        }),
-        ContentType::Code => ChunkPayload::Code(CodeMeta {
-            repo: None,
-            commit: None,
-            file_path: doc.path.display().to_string(),
-            language: None,
-            symbol: None,
-        }),
-    }
-}
-
 /// Build one domain `Chunk` from a breadcrumb-prefixed `text` at position `index` in `doc`,
 /// carrying the originating span's `page`.
 fn make_chunk(doc: &Document, index: u32, text: String, page: Option<u32>) -> Chunk {
@@ -138,7 +110,7 @@ fn make_chunk(doc: &Document, index: u32, text: String, page: Option<u32>) -> Ch
         chunk_id: ChunkId(format!("{}#{}", doc.source_id.0, index)),
         source_id: doc.source_id.clone(),
         chunk_index: index,
-        payload: payload_for(doc, &title, page),
+        payload: ChunkPayload::for_text(doc, &title, page),
         text,
         provenance: Provenance::default(),
     }

@@ -18,6 +18,9 @@ adapter-indexer-qdrant.workspace = true
 adapter-extractor-text.workspace = true
 adapter-extractor-pdf.workspace = true
 adapter-extractor-ebook.workspace = true
+figure-store.workspace = true
+adapter-extractor-figure.workspace = true
+adapter-chunker-figure.workspace = true
 adapter-extractor-html.workspace = true
 adapter-chunker-blankline.workspace = true
 adapter-chunker-recursive.workspace = true
@@ -36,10 +39,10 @@ walkdir.workspace = true
 sha2.workspace = true
 hex.workspace = true
 thiserror.workspace = true
-rusqlite.workspace = true
-libc.workspace = true
 serde_json.workspace = true
 reqwest = { workspace = true }
+regex.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 assert_cmd = "2"

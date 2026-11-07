@@ -102,11 +102,35 @@ impl Daemon {
         self.send(&url, self.client.get(&url).query(query))
     }
 
+    /// GET `<base><path>?<query>` and return the raw body, for responses that are not JSON
+    /// (a figure's image), with the same error mapping as `get`.
+    pub fn get_bytes(&self, path: &str, query: &[(&str, &str)]) -> Result<Vec<u8>, ClientError> {
+        let url = format!("{}{}", self.base, path);
+        let resp = self.respond(&url, self.client.get(&url).query(query))?;
+        let bytes = resp.bytes().map_err(|e| ClientError::BadResponse {
+            cause: e.to_string(),
+        })?;
+        Ok(bytes.to_vec())
+    }
+
     fn send(
         &self,
         url: &str,
         req: reqwest::blocking::RequestBuilder,
     ) -> Result<Value, ClientError> {
+        let resp = self.respond(url, req)?;
+        resp.json().map_err(|e| ClientError::BadResponse {
+            cause: e.to_string(),
+        })
+    }
+
+    /// Send the request and return a successful response, or the daemon's error envelope as a
+    /// typed `ClientError`.
+    fn respond(
+        &self,
+        url: &str,
+        req: reqwest::blocking::RequestBuilder,
+    ) -> Result<reqwest::blocking::Response, ClientError> {
         let url = url.to_string();
         let resp = with_auth(req).send().map_err(|e| {
             if e.is_timeout() {
@@ -122,17 +146,17 @@ impl Daemon {
             }
         })?;
         let status = resp.status();
+        if status.is_success() {
+            return Ok(resp);
+        }
         let value: Value = resp.json().map_err(|e| ClientError::BadResponse {
             cause: e.to_string(),
         })?;
-        if !status.is_success() {
-            return Err(ClientError::Daemon {
-                status: status.as_u16(),
-                code: value["error"]["code"].as_str().unwrap_or("error").into(),
-                message: value["error"]["message"].as_str().unwrap_or("").into(),
-            });
-        }
-        Ok(value)
+        Err(ClientError::Daemon {
+            status: status.as_u16(),
+            code: value["error"]["code"].as_str().unwrap_or("error").into(),
+            message: value["error"]["message"].as_str().unwrap_or("").into(),
+        })
     }
 }
 

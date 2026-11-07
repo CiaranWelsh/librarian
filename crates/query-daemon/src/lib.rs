@@ -2,6 +2,7 @@
 //! `Embedder`/`Searcher` impls so it can be tested with stubs and run with real
 //! adapters. HTTP API is 1:1 with the MCP tools (ADR-0005).
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::extract::Request;
@@ -14,6 +15,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use figure_store::{FigureImage, FigureSource, FigureStore, FigureStoreError};
 use librarian_domain::{Embedder, Searcher, SourceId};
 use query_core::{
     retrieval_confidence, ConfidenceLabel, QueryError, QueryService, RetrievalConfidence,
@@ -31,12 +33,15 @@ pub mod test_support;
 
 pub struct AppState<E, S> {
     pub svc: Arc<QueryService<E, S>>,
+    /// Where each collection's figure store is found (`<corpus_root>/<collection>/figures.sqlite`).
+    pub corpus_root: PathBuf,
 }
 
 impl<E, S> Clone for AppState<E, S> {
     fn clone(&self) -> Self {
         Self {
             svc: Arc::clone(&self.svc),
+            corpus_root: self.corpus_root.clone(),
         }
     }
 }
@@ -59,6 +64,7 @@ where
         .route("/v1/search", post(search::<E, S>))
         .route("/v1/documents", get(documents::<E, S>))
         .route("/v1/extract", post(extract::<E, S>))
+        .route("/v1/figure", get(figure::<E, S>))
         .layer(axum::middleware::from_fn_with_state(auth, auth_mw))
         .layer(axum::middleware::from_fn_with_state(access, access_mw))
         .with_state(state);
@@ -376,6 +382,70 @@ where
             })
             .collect(),
     }))
+}
+
+#[derive(Deserialize)]
+struct FigureQuery {
+    source_id: String,
+    index: u32,
+}
+
+/// A figure's image, named by the `<source_id>#<index>` of its search hit.
+async fn figure<E, S>(
+    State(st): State<AppState<E, S>>,
+    Query(q): Query<FigureQuery>,
+) -> Result<Response, ApiError>
+where
+    E: Embedder + Send + Sync + 'static,
+    S: Searcher + Send + Sync + 'static,
+{
+    let source = FigureSource::parse(&SourceId(q.source_id)).ok_or_else(|| ApiError {
+        status: StatusCode::BAD_REQUEST,
+        code: "bad_request",
+        message: "source_id is not a figure source (<collection>/figures/<resource>)".into(),
+        retry_after: None,
+    })?;
+    let store_path = FigureStore::path_in(&st.corpus_root, &source.collection);
+    // SQLite reads block, so they run off the async workers.
+    let image =
+        tokio::task::spawn_blocking(move || stored_image(&store_path, &source.resource, q.index))
+            .await
+            .map_err(|_| ApiError {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                code: "internal",
+                message: "figure lookup panicked".into(),
+                retry_after: None,
+            })?
+            .map_err(|e| ApiError {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                code: "figure_store_error",
+                message: e.to_string(),
+                retry_after: None,
+            })?;
+    match image {
+        Some(image) => Ok((
+            [(header::CONTENT_TYPE, image.media_type.as_mime())],
+            image.bytes,
+        )
+            .into_response()),
+        None => Err(ApiError {
+            status: StatusCode::NOT_FOUND,
+            code: "not_found",
+            message: format!("no figure {} in that source", q.index),
+            retry_after: None,
+        }),
+    }
+}
+
+fn stored_image(
+    store_path: &Path,
+    resource: &str,
+    number: u32,
+) -> Result<Option<FigureImage>, FigureStoreError> {
+    if !store_path.is_file() {
+        return Ok(None);
+    }
+    FigureStore::open_read_only(store_path)?.image(resource, number)
 }
 
 async fn collections<E, S>(

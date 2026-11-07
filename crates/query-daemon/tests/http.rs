@@ -44,13 +44,20 @@ async fn body_json(resp: axum::response::Response) -> serde_json::Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
+fn state<E, S>(svc: QueryService<E, S>) -> AppState<E, S> {
+    AppState {
+        svc: Arc::new(svc),
+        corpus_root: "/data/corpus".into(),
+    }
+}
+
 fn test_app() -> axum::Router {
     let stub = StubEmbedder::new();
     let mem = MemSearcher::new();
     let apple = stub.embed(&["apple"]).unwrap().remove(0);
     mem.add("c", book_chunk("apple", 0, "apple body"), apple);
     let svc = QueryService::new(Arc::new(stub), mem, 4);
-    router(AppState { svc: Arc::new(svc) }, Some(auth()), None)
+    router(state(svc), Some(auth()), None)
 }
 
 // ---- plan tests ----------------------------------------------------------
@@ -127,7 +134,7 @@ async fn confidence_is_no_answer_on_empty_result() {
     let v = stub.embed(&["apple"]).unwrap().remove(0);
     mem.add("col", book_chunk("apple", 0, "apple body"), v);
     let svc = QueryService::new(Arc::new(stub), mem, 4);
-    let app = router(AppState { svc: Arc::new(svc) }, Some(auth()), None);
+    let app = router(state(svc), Some(auth()), None);
 
     // content_type=paper matches nothing → zero hits → LikelyNoAnswer.
     let req = Request::post("/v1/search")
@@ -198,7 +205,7 @@ async fn extract_returns_chunks() {
         );
     }
     let svc = QueryService::new(Arc::new(stub), mem, 4);
-    let app = router(AppState { svc: Arc::new(svc) }, Some(auth()), None);
+    let app = router(state(svc), Some(auth()), None);
 
     let req = Request::post("/v1/extract")
         .header("content-type", "application/json")
@@ -227,7 +234,7 @@ async fn limit_defaults_to_five() {
         mem.add("col", book_chunk(&format!("doc{i}"), 0, "body"), v);
     }
     let svc = QueryService::new(Arc::new(stub), mem, 4);
-    let app = router(AppState { svc: Arc::new(svc) }, Some(auth()), None);
+    let app = router(state(svc), Some(auth()), None);
 
     let req = Request::post("/v1/search")
         .header("content-type", "application/json")
@@ -248,7 +255,7 @@ async fn empty_result_is_200_not_404() {
     // seed a book chunk; then search with content_type=paper (no papers exist)
     mem.add("col", book_chunk("apple", 0, "apple body"), v);
     let svc = QueryService::new(Arc::new(stub), mem, 4);
-    let app = router(AppState { svc: Arc::new(svc) }, Some(auth()), None);
+    let app = router(state(svc), Some(auth()), None);
 
     let req = Request::post("/v1/search")
         .header("content-type", "application/json")
@@ -305,7 +312,7 @@ async fn recoverable_embed_is_503_with_retry_after() {
     let mem = MemSearcher::new();
     mem.add("col", book_chunk("doc", 0, "body"), vec![1.0_f32; 4]);
     let svc = QueryService::new(Arc::new(RecoverableEmbedder), mem, 4);
-    let app = router(AppState { svc: Arc::new(svc) }, Some(auth()), None);
+    let app = router(state(svc), Some(auth()), None);
 
     let req = Request::post("/v1/search")
         .header("content-type", "application/json")
@@ -330,7 +337,7 @@ fn seeded_app(log: Arc<AccessLog>) -> axum::Router {
     let apple = stub.embed(&["apple"]).unwrap().remove(0);
     mem.add("c", book_chunk("apple", 0, "apple body"), apple);
     let svc = QueryService::new(Arc::new(stub), mem, 4);
-    router(AppState { svc: Arc::new(svc) }, Some(auth()), Some(log))
+    router(state(svc), Some(auth()), Some(log))
 }
 
 fn read_lines(path: &std::path::Path) -> Vec<serde_json::Value> {
@@ -394,4 +401,79 @@ async fn access_log_omits_query_text_when_disabled() {
     let lines = read_lines(&path);
     assert!(lines[0].get("query").is_none(), "query text suppressed");
     assert_eq!(lines[0]["collection"], "c", "shape still logged");
+}
+
+// ---- figures ---------------------------------------------------------------
+
+const JPEG: [u8; 5] = [0xFF, 0xD8, 0xFF, 0xE0, 0x10];
+
+/// A daemon whose corpus holds `software/figures.sqlite` with one figure of the work `gqm`.
+fn figure_app(corpus: &std::path::Path) -> axum::Router {
+    use figure_store::{FigureDraft, FigureStore, MediaType};
+    std::fs::create_dir(corpus.join("software")).unwrap();
+    let mut store = FigureStore::open(&FigureStore::path_in(corpus, "software")).unwrap();
+    let figure = FigureDraft {
+        page: 6,
+        caption: "Figure 1: Meta-model".into(),
+        media_type: MediaType::Jpeg,
+        image: JPEG.to_vec(),
+    };
+    store.replace_work("gqm", &[figure]).unwrap();
+    let svc = QueryService::new(Arc::new(StubEmbedder::new()), MemSearcher::new(), 4);
+    let state = AppState {
+        svc: Arc::new(svc),
+        corpus_root: corpus.to_path_buf(),
+    };
+    router(state, Some(auth()), None)
+}
+
+fn figure_request(query: &str) -> Request<Body> {
+    Request::get(format!("/v1/figure?{query}"))
+        .header("authorization", "Bearer test")
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_figure_hit_s_image_comes_back_with_its_media_type() {
+    let corpus = tempfile::tempdir().unwrap();
+    let app = figure_app(corpus.path());
+
+    let resp = app
+        .oneshot(figure_request("source_id=software/figures/gqm&index=1"))
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-type"], "image/jpeg");
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(bytes.as_ref(), JPEG);
+}
+
+#[tokio::test]
+async fn a_figure_the_store_does_not_hold_is_not_found() {
+    let corpus = tempfile::tempdir().unwrap();
+    let app = figure_app(corpus.path());
+
+    let resp = app
+        .oneshot(figure_request("source_id=software/figures/gqm&index=2"))
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_source_id_that_is_not_a_figure_source_is_a_bad_request() {
+    let corpus = tempfile::tempdir().unwrap();
+    let app = figure_app(corpus.path());
+
+    let resp = app
+        .oneshot(figure_request("source_id=../figures/gqm&index=1"))
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }

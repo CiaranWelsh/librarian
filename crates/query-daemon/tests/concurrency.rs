@@ -86,7 +86,10 @@ async fn concurrent_searches_succeed_and_embeds_are_bounded() {
     mem.add("c", seed_chunk("doc"), vec![1.0_f32; 4]);
     let svc = Arc::new(QueryService::new(Arc::clone(&emb), mem, LIMIT));
     let app = router(
-        AppState { svc },
+        AppState {
+            svc,
+            corpus_root: "/data/corpus".into(),
+        },
         Some(Arc::new(AuthState::single_key("test", "t"))),
         None,
     );
