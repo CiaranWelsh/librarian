@@ -3,6 +3,48 @@
 All notable changes to the librarian CLI are recorded here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions track `crates/cli`.
 
+## [1.5.0] - 2026-11-07
+
+### Added
+
+- Figures become searchable and can be opened (issue 022). Each collection keeps its figures
+  in one store, `<corpus>/figures.sqlite`, with each figure's image, page, caption and a
+  written description. A figure is found through its description and fetched by its key.
+- `librarian figures build --config <figures.toml> <pdf or folder>` runs Marker over PDFs
+  in figure-only mode (JSON output, no OCR) and fills the store. It keeps captioned figures
+  and the uncaptioned pictures big enough to be diagrams, and drops icons, page-sized art and
+  pictures repeated through a PDF. A PDF already in the store is skipped unless `--rebuild`.
+- `librarian figures describe --config <figures.toml>` has Claude Code, headless in safe mode
+  on the user's subscription, describe every figure that has no description yet, and
+  removes the ones it judges decorative. `--model` picks the model (Sonnet by default) and
+  `--workers` runs several calls at once. `--sample` and `--trial-out` describe a spread of
+  figures into a file instead of the store, for comparing models. A failed call stops the
+  run, and the next run carries on from where it stopped.
+- The figure extractor and chunker (`[ingest] extractor = "figure"` with
+  `content_type = "figure"`) ingest each fully described work as the source
+  `<corpus>/figures/<resource>`, one chunk per figure, with the figure's number as the chunk
+  index. Works still being described are skipped and listed.
+- The daemon serves a figure's image at `GET /v1/figure?source_id=<source>&index=<number>`,
+  keyed like the other `/v1` routes. It reads the store under `corpus_root` in its config,
+  which defaults to `/data/corpus`. `librarian figure "<source>#<number>"` saves the image to
+  a file and prints the file's path.
+- `librarian query --figures` searches a collection's figures alone, so they don't have to
+  compete with its text chunks. The query tip and `--help` point at `figure` for figure hits.
+- The shareable `rag-librarian` skill covers figure search and fetch, with the agent tasks
+  and grader that checked it in `claude-skills/rag-librarian/evals/`.
+
+### Changed
+
+- The recursive and blank-line chunkers share one `ChunkPayload::for_text` instead of
+  keeping a copy each.
+
+### Removed
+
+- The per-collection MCP server `librarian-collection` (`crates/server`) and the fleet
+  commands that launched it, `librarian start`, `stop` and `restart`, along with the fleet
+  form of `librarian status`. Every client searches through the CLI over the daemon, so
+  `--config` is now required on `status`.
+
 ## [1.4.0] - 2026-10-14
 
 ### Added

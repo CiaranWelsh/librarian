@@ -1365,7 +1365,7 @@ checksum = "68ab91017fe16c622486840e4c83c9a37afeff978bd239b5293d61ece587de66"
 
 [[package]]
 name = "librarian-cli"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "adapter-cache-fs",
  "adapter-chunker-blankline",
@@ -1815,7 +1815,7 @@ dependencies = [
 
 [[package]]
 name = "query-daemon"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "adapter-embedder-openai",
  "adapter-embedder-stub",
