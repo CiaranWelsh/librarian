@@ -28,16 +28,12 @@ use std::path::Path;
 use crate::config::{Config, EmbedderConfig, IngestConfig};
 use crate::docs::{collect_docs, print_outcomes};
 
-/// Build the PDF extractor with the `[ingest.marker]` knobs (issue 030) so constrained
-/// GPUs get their batch flags and the markdown can land somewhere durable.
+/// Build the PDF extractor with the `[ingest.marker]` knobs (issue 030) so the markdown
+/// can land somewhere durable.
 pub(crate) fn pdf_extractor(cfg: &Config) -> PdfExtractor {
     let m = &cfg.ingest.marker;
     PdfExtractor::new().with_config(MarkerConfig {
         device: m.device.clone(),
-        recognition_batch_size: m.recognition_batch_size,
-        detection_batch_size: m.detection_batch_size,
-        layout_batch_size: m.layout_batch_size,
-        table_rec_batch_size: m.table_rec_batch_size,
         output_dir: m.output_dir.clone(),
     })
 }

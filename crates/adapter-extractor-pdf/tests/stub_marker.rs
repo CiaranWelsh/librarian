@@ -1,4 +1,4 @@
-//! Issue 030: PdfExtractor invokes marker with configurable flags/device and an optional
+//! Issue 030: PdfExtractor invokes marker with a configurable device and an optional
 //! durable output dir. Tested against a stub `marker_single` shell script that records its
 //! argv + TORCH_DEVICE and writes fixture markdown — no real marker needed.
 
@@ -45,15 +45,11 @@ fn doc(pdf: &str) -> Document {
 }
 
 #[test]
-fn passes_batch_flags_and_device_to_marker() {
+fn passes_the_accurate_mode_and_the_device_to_marker() {
     let stub_dir = tempfile::tempdir().unwrap();
     let stub = write_stub(stub_dir.path());
     let cfg = MarkerConfig {
         device: Some("cuda".into()),
-        recognition_batch_size: Some(1),
-        detection_batch_size: Some(2),
-        layout_batch_size: Some(3),
-        table_rec_batch_size: Some(4),
         output_dir: None,
     };
     let e = PdfExtractor::new().with_marker_bin(&stub).with_config(cfg);
@@ -62,13 +58,7 @@ fn passes_batch_flags_and_device_to_marker() {
     assert_eq!(text.spans[0].text.trim(), "# stub markdown for MyBook");
 
     let argv = std::fs::read_to_string(stub_dir.path().join("argv.txt")).unwrap();
-    for needle in [
-        "--recognition_batch_size\n1",
-        "--detection_batch_size\n2",
-        "--layout_batch_size\n3",
-        "--table_rec_batch_size\n4",
-        "--disable_image_extraction",
-    ] {
+    for needle in ["--mode\naccurate", "--disable_image_extraction"] {
         assert!(argv.contains(needle), "argv missing {needle:?}:\n{argv}");
     }
     let device = std::fs::read_to_string(stub_dir.path().join("device.txt")).unwrap();
@@ -118,17 +108,12 @@ fn pre_existing_durable_output_is_reused_without_running_marker() {
 }
 
 #[test]
-fn default_config_adds_no_batch_flags() {
+fn default_config_leaves_the_device_unset() {
     let stub_dir = tempfile::tempdir().unwrap();
     let stub = write_stub(stub_dir.path());
     let e = PdfExtractor::new().with_marker_bin(&stub); // no config at all
 
     e.extract(&doc("/nonexistent/Plain.pdf")).unwrap();
-    let argv = std::fs::read_to_string(stub_dir.path().join("argv.txt")).unwrap();
-    assert!(
-        !argv.contains("batch_size"),
-        "unexpected batch flags:\n{argv}"
-    );
     let device = std::fs::read_to_string(stub_dir.path().join("device.txt")).unwrap();
     assert_eq!(device.trim(), "", "TORCH_DEVICE should be unset by default");
 }

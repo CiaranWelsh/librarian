@@ -14,15 +14,28 @@ const MIN_UNCAPTIONED_WIDTH_PT: f64 = 150.0;
 const MIN_UNCAPTIONED_HEIGHT_PT: f64 = 100.0;
 /// Largest share of its page an uncaptioned picture may cover. Bigger ones are part-opener art.
 const MAX_UNCAPTIONED_PAGE_SHARE: f64 = 0.7;
+/// Farthest a caption may lie from a picture and still be its caption, as a share of the page's
+/// height. Marker groups a figure with its caption by the same distance.
+const MAX_CAPTION_GAP_PAGE_SHARE: f64 = 0.05;
 
 impl PdfExtractor {
-    /// Runs marker over one PDF and returns its figures in reading order.
+    /// Returns one PDF's figures in reading order. They come from marker's JSON for the PDF, which
+    /// is read from the durable output folder when a conversion already left it there, as the
+    /// markdown is. Marker 2 reads every page with its large model, so a second run costs as much
+    /// as the first.
     pub fn extract_figures(&self, pdf: &Path) -> Result<Vec<FigureDraft>, PdfExtractError> {
         let stem = pdf_stem(pdf)?;
-        let out_dir = tempfile::tempdir().map_err(PdfExtractError::Io)?;
-        self.run_marker(MarkerOutput::FigureJson, pdf, out_dir.path())?;
-        let json_path = out_dir.path().join(stem).join(format!("{stem}.json"));
-        let json = std::fs::read(json_path).map_err(PdfExtractError::Io)?;
+        let json_in = |out_dir: &Path| out_dir.join(stem).join(format!("{stem}.json"));
+        let kept = self.config.output_dir.as_deref().map(json_in);
+        let json = match kept.filter(|json| json.exists()) {
+            Some(kept) => std::fs::read(kept),
+            None => {
+                let out_dir = tempfile::tempdir().map_err(PdfExtractError::Io)?;
+                self.run_marker(MarkerOutput::FigureJson, pdf, out_dir.path())?;
+                std::fs::read(json_in(out_dir.path()))
+            }
+        }
+        .map_err(PdfExtractError::Io)?;
         let document: Value = serde_json::from_slice(&json)
             .map_err(|e| PdfExtractError::Marker(format!("unreadable json output: {e}")))?;
         figures_in(&document)
@@ -35,8 +48,7 @@ fn figures_in(document: &Value) -> Result<Vec<FigureDraft>, PdfExtractError> {
     let mut candidates = Vec::new();
     for page in children(document) {
         let page_number = page_number(page)?;
-        let page_area = area(bbox(page)?);
-        collect(page, "", page_number, page_area, &mut candidates)?;
+        collect(page, page_number, bbox(page)?, &mut candidates)?;
     }
 
     let mut repeats: HashMap<&[u8], usize> = HashMap::new();
@@ -66,7 +78,7 @@ enum BlockKind {
 impl BlockKind {
     fn of(block: &Value) -> Self {
         match block["block_type"].as_str() {
-            Some("Figure" | "Picture") => Self::Image,
+            Some("Figure" | "Picture" | "Diagram") => Self::Image,
             Some("FigureGroup" | "PictureGroup") => Self::ImageGroup,
             Some("Caption") => Self::Caption,
             _ => Self::Other,
@@ -88,7 +100,7 @@ impl Candidate {
         block: &Value,
         caption: &str,
         page: u32,
-        page_area: f64,
+        page_box: [f64; 4],
     ) -> Result<Self, PdfExtractError> {
         let id = block["id"].as_str().unwrap_or_default();
         let encoded = block["images"][id]
@@ -104,7 +116,7 @@ impl Candidate {
             caption: caption.to_string(),
             width_pt,
             height_pt,
-            page_share: width_pt * height_pt / page_area,
+            page_share: width_pt * height_pt / area(page_box),
             image,
         })
     }
@@ -133,38 +145,81 @@ impl Candidate {
     }
 }
 
+/// Finds the pictures under a block and gives each its caption. Marker 2 groups a Figure or a
+/// Picture with the captions beside it but never a Diagram, so a caption between a diagram and a
+/// figure ends up grouped with the figure below it. Marker's groups are therefore taken apart and
+/// its grouping rule is applied again here with diagrams counted.
 fn collect(
     block: &Value,
-    caption: &str,
     page: u32,
-    page_area: f64,
+    page_box: [f64; 4],
     candidates: &mut Vec<Candidate>,
 ) -> Result<(), PdfExtractError> {
-    match BlockKind::of(block) {
-        BlockKind::Image => {
-            candidates.push(Candidate::from_block(block, caption, page, page_area)?)
-        }
-        BlockKind::ImageGroup => {
-            let group_caption = caption_of(block);
-            for child in children(block) {
-                collect(child, &group_caption, page, page_area, candidates)?;
-            }
-        }
-        BlockKind::Caption | BlockKind::Other => {
-            for child in children(block) {
-                collect(child, caption, page, page_area, candidates)?;
-            }
+    let siblings: Vec<&Value> = children(block)
+        .flat_map(|child| match BlockKind::of(child) {
+            BlockKind::ImageGroup => children(child).collect(),
+            _ => vec![child],
+        })
+        .collect();
+    let mut taken = Vec::new();
+    for (index, child) in siblings.iter().enumerate() {
+        if matches!(BlockKind::of(child), BlockKind::Image) {
+            let caption = captions_beside(&siblings, index, page_box, &mut taken)?;
+            candidates.push(Candidate::from_block(child, &caption, page, page_box)?);
+        } else {
+            collect(child, page, page_box, candidates)?;
         }
     }
     Ok(())
 }
 
-fn caption_of(group: &Value) -> String {
-    children(group)
-        .filter(|child| matches!(BlockKind::of(child), BlockKind::Caption))
-        .map(|caption| plain_text(caption["html"].as_str().unwrap_or_default()))
-        .collect::<Vec<_>>()
-        .join(" ")
+/// A picture's caption, from the caption just before it and the run of captions after it. Each
+/// must lie within marker's own distance for a caption, measured from the picture and the
+/// captions already taken, so a main caption below a row of "(a) ..." and "(b) ..." captions is
+/// taken too. A caption an earlier picture took is not taken again.
+fn captions_beside(
+    siblings: &[&Value],
+    picture: usize,
+    page_box: [f64; 4],
+    taken: &mut Vec<usize>,
+) -> Result<String, PdfExtractError> {
+    let [_, page_top, _, page_bottom] = page_box;
+    let max_gap = MAX_CAPTION_GAP_PAGE_SHARE * (page_bottom - page_top);
+    let caption_box_near =
+        |index: usize, from: [f64; 4]| -> Result<Option<[f64; 4]>, PdfExtractError> {
+            let Some(neighbour) = siblings.get(index) else {
+                return Ok(None);
+            };
+            if !matches!(BlockKind::of(neighbour), BlockKind::Caption) {
+                return Ok(None);
+            }
+            let caption_box = bbox(neighbour)?;
+            Ok((gap(from, caption_box) < max_gap).then_some(caption_box))
+        };
+    let picture_box = bbox(siblings[picture])?;
+    let mut captions = Vec::new();
+    let before = picture
+        .checked_sub(1)
+        .filter(|index| !taken.contains(index));
+    if let Some(index) = before {
+        if caption_box_near(index, picture_box)?.is_some() {
+            captions.push(index);
+        }
+    }
+    let mut reach = picture_box;
+    for index in picture + 1.. {
+        let Some(caption_box) = caption_box_near(index, reach)? else {
+            break;
+        };
+        captions.push(index);
+        reach = union(reach, caption_box);
+    }
+    taken.extend(&captions);
+    let texts: Vec<String> = captions
+        .iter()
+        .map(|&index| plain_text(siblings[index]["html"].as_str().unwrap_or_default()))
+        .collect();
+    Ok(texts.join(" "))
 }
 
 fn children(block: &Value) -> impl Iterator<Item = &Value> {
@@ -197,19 +252,32 @@ fn area([x0, y0, x1, y1]: [f64; 4]) -> f64 {
     (x1 - x0) * (y1 - y0)
 }
 
-/// Marker writes captions as small HTML fragments such as `<p><b>Figure 1:</b> …</p>`.
+/// The shortest distance between two boxes, 0 when they touch or overlap.
+fn union([ax0, ay0, ax1, ay1]: [f64; 4], [bx0, by0, bx1, by1]: [f64; 4]) -> [f64; 4] {
+    [ax0.min(bx0), ay0.min(by0), ax1.max(bx1), ay1.max(by1)]
+}
+
+fn gap([ax0, ay0, ax1, ay1]: [f64; 4], [bx0, by0, bx1, by1]: [f64; 4]) -> f64 {
+    let across = (bx0 - ax1).max(ax0 - bx1).max(0.0);
+    let down = (by0 - ay1).max(ay0 - by1).max(0.0);
+    across.hypot(down)
+}
+
+/// Marker writes captions as small HTML fragments such as `<p><b>Figure 1:</b> …</p>`. Marker 2
+/// writes maths as LaTeX inside `<math>` tags, which is kept between dollar signs.
 fn plain_text(html: &str) -> String {
     let mut text = String::with_capacity(html.len());
-    let mut in_tag = false;
+    let mut tag: Option<String> = None;
     for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => {
-                in_tag = false;
-                text.push(' ');
+        match (c, &mut tag) {
+            ('<', None) => tag = Some(String::new()),
+            ('>', Some(name)) => {
+                let is_maths = name.trim_start_matches('/').starts_with("math");
+                text.push(if is_maths { '$' } else { ' ' });
+                tag = None;
             }
-            _ if !in_tag => text.push(c),
-            _ => {}
+            (_, Some(name)) => name.push(c),
+            (_, None) => text.push(c),
         }
     }
     let text = text
@@ -254,16 +322,27 @@ mod tests {
     }
 
     fn captioned(figure: Value, caption_html: &str) -> Value {
+        let [left, _, right, bottom] = bbox(&figure).unwrap();
         json!({
             "id": "/page/0/FigureGroup/101",
             "block_type": "FigureGroup",
             "bbox": [0.0, 0.0, 1.0, 1.0],
             "children": [
                 figure,
-                { "id": "/page/0/Caption/4", "block_type": "Caption", "bbox": [0.0, 0.0, 1.0, 1.0],
-                  "html": caption_html },
+                { "id": "/page/0/Caption/4", "block_type": "Caption",
+                  "bbox": [left, bottom + 10.0, right, bottom + 30.0], "html": caption_html },
             ],
         })
+    }
+
+    fn diagram(id: &str, bbox: [f64; 4], image: &[u8]) -> Value {
+        let mut block = picture(id, bbox, image);
+        block["block_type"] = json!("Diagram");
+        block
+    }
+
+    fn caption(bbox: [f64; 4], html: &str) -> Value {
+        json!({ "id": "/page/0/Caption/5", "block_type": "Caption", "bbox": bbox, "html": html })
     }
 
     const DIAGRAM: [f64; 4] = [100.0, 100.0, 500.0, 350.0];
@@ -292,6 +371,134 @@ mod tests {
                 image: jpeg(1),
             }]
         );
+    }
+
+    #[test]
+    fn maths_in_a_caption_is_kept_as_latex_between_dollar_signs() {
+        let caption = r#"<p>Source size <math display="inline">\sigma_f</math> blurs it</p>"#;
+
+        assert_eq!(plain_text(caption), r"Source size $\sigma_f$ blurs it");
+    }
+
+    #[test]
+    fn a_diagram_takes_the_caption_just_below_it() {
+        let pdf = document(vec![page(
+            0,
+            vec![
+                diagram("/page/0/Diagram/4", ICON, &jpeg(1)),
+                caption([100.0, 150.0, 500.0, 180.0], "<p>Figure 2. The probe</p>"),
+            ],
+        )]);
+
+        let figures = figures_in(&pdf).unwrap();
+
+        assert_eq!(figures.len(), 1);
+        assert_eq!(figures[0].caption, "Figure 2. The probe");
+    }
+
+    #[test]
+    fn a_main_caption_below_a_panel_s_caption_is_taken_too() {
+        let pdf = document(vec![page(
+            0,
+            vec![
+                picture("/page/0/Figure/4", ICON, &jpeg(1)),
+                caption([100.0, 150.0, 500.0, 165.0], "<p>(b) After the cut</p>"),
+                caption([100.0, 175.0, 500.0, 205.0], "<p>Figure 7. Two frames</p>"),
+            ],
+        )]);
+
+        let figures = figures_in(&pdf).unwrap();
+
+        assert_eq!(figures[0].caption, "(b) After the cut Figure 7. Two frames");
+    }
+
+    #[test]
+    fn a_main_caption_below_a_row_of_panel_captions_is_taken_too() {
+        let pdf = document(vec![page(
+            0,
+            vec![
+                picture("/page/0/Figure/4", [100.0, 40.0, 500.0, 140.0], &jpeg(1)),
+                caption([100.0, 150.0, 200.0, 165.0], "<p>(a) Coronal</p>"),
+                caption([400.0, 150.0, 500.0, 165.0], "<p>(b) Axial</p>"),
+                caption([100.0, 175.0, 500.0, 205.0], "<p>Figure 5. Two slices</p>"),
+            ],
+        )]);
+
+        let figures = figures_in(&pdf).unwrap();
+
+        assert_eq!(
+            figures[0].caption,
+            "(a) Coronal (b) Axial Figure 5. Two slices"
+        );
+    }
+
+    #[test]
+    fn a_caption_far_from_a_diagram_is_not_its_caption() {
+        let pdf = document(vec![page(
+            0,
+            vec![
+                diagram("/page/0/Diagram/4", ICON, &jpeg(1)),
+                caption(
+                    [100.0, 400.0, 500.0, 430.0],
+                    "<p>Figure 3. Something else</p>",
+                ),
+            ],
+        )]);
+
+        assert!(figures_in(&pdf).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_caption_marker_grouped_with_the_figure_below_it_stays_with_the_diagram_above() {
+        let mut group = captioned(
+            picture("/page/0/Figure/7", [100.0, 190.0, 140.0, 230.0], &jpeg(2)),
+            "<p>Figure 3. The detector</p>",
+        );
+        let children = group["children"].as_array_mut().unwrap();
+        children.insert(
+            0,
+            caption([100.0, 150.0, 500.0, 180.0], "<p>Figure 2. The probe</p>"),
+        );
+        let pdf = document(vec![page(
+            0,
+            vec![diagram("/page/0/Diagram/4", ICON, &jpeg(1)), group],
+        )]);
+
+        let figures = figures_in(&pdf).unwrap();
+
+        let found: Vec<(&[u8], &str)> = figures
+            .iter()
+            .map(|figure| (figure.image.as_slice(), figure.caption.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (jpeg(1).as_slice(), "Figure 2. The probe"),
+                (jpeg(2).as_slice(), "Figure 3. The detector"),
+            ]
+        );
+    }
+
+    #[test]
+    fn figures_are_read_from_a_json_already_in_the_durable_output_folder() {
+        let out = tempfile::tempdir().unwrap();
+        let folder = out.path().join("Paper");
+        std::fs::create_dir_all(&folder).unwrap();
+        let figure = picture("/page/0/Figure/3", ICON, &jpeg(1));
+        let pdf = document(vec![page(0, vec![captioned(figure, "Figure 1")])]);
+        std::fs::write(folder.join("Paper.json"), pdf.to_string()).unwrap();
+        let extractor = PdfExtractor::new()
+            .with_marker_bin("/no/marker/here")
+            .with_config(crate::MarkerConfig {
+                output_dir: Some(out.path().to_path_buf()),
+                ..Default::default()
+            });
+
+        let figures = extractor
+            .extract_figures(Path::new("/x/Paper.pdf"))
+            .unwrap();
+
+        assert_eq!(figures.len(), 1);
     }
 
     #[test]

@@ -3,6 +3,24 @@
 All notable changes to the librarian CLI are recorded here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions track `crates/cli`.
 
+## [Unreleased]
+
+### Changed
+
+- The PDF extractor runs Marker 2 (2.2.1) in its accurate mode, for the text and for the
+  figures (issue 026). Marker 2 has no batch sizes, so `recognition_batch_size`,
+  `detection_batch_size`, `layout_batch_size` and `table_rec_batch_size` under
+  `[ingest.marker]` are ignored. Marker 2 needs its model server, which it starts itself or
+  finds through `SURYA_INFERENCE_URL`.
+- `librarian figures build` counts Marker 2's diagrams as figures and pairs each picture with
+  the caption beside it itself, because Marker 2 gives a diagram's caption to the figure below
+  it. A picture takes the run of captions after it, each within reach of the picture and the
+  captions already taken, so panel captions such as "(a) ..." and "(b) ..." and the main
+  caption below them all go with it. Maths in a caption is kept as LaTeX between dollar signs.
+  It also reads Marker's JSON from `[ingest.marker] output_dir` when a conversion already
+  left it there, so one Marker run can serve the text and the figures.
+- Nothing extracted with Marker 1 is made again. The extractor's version string is unchanged.
+
 ## [1.5.0] - 2026-11-07
 
 ### Added

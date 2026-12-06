@@ -142,20 +142,12 @@ impl Default for IngestConfig {
     }
 }
 
-/// Marker invocation knobs (issue 030). Batch sizes are CLI flags (marker ignores
-/// the env-var equivalents); `output_dir` makes the extracted markdown durable.
+/// Marker invocation knobs (issue 030). `output_dir` makes the extracted markdown durable.
+/// The batch sizes that marker 1 took are still accepted in a config file and ignored.
 #[derive(Debug, Deserialize, Default, Clone)]
 pub struct MarkerTomlConfig {
     #[serde(default)]
     pub device: Option<String>,
-    #[serde(default)]
-    pub recognition_batch_size: Option<u32>,
-    #[serde(default)]
-    pub detection_batch_size: Option<u32>,
-    #[serde(default)]
-    pub layout_batch_size: Option<u32>,
-    #[serde(default)]
-    pub table_rec_batch_size: Option<u32>,
     #[serde(default)]
     pub output_dir: Option<PathBuf>,
 }
@@ -266,14 +258,12 @@ kind = "stub"
         let cfg: Config = toml::from_str(&toml).unwrap();
         let m = &cfg.ingest.marker;
         assert_eq!(m.device.as_deref(), Some("cuda"));
-        assert_eq!(m.recognition_batch_size, Some(1));
         assert_eq!(
             m.output_dir.as_deref(),
             Some(std::path::Path::new(
                 "/data/corpus/markdown/software/.marker"
             ))
         );
-        assert_eq!(m.detection_batch_size, None);
     }
 
     #[test]
@@ -281,7 +271,6 @@ kind = "stub"
         let cfg: Config = toml::from_str(BASE).unwrap();
         let m = &cfg.ingest.marker;
         assert!(m.device.is_none() && m.output_dir.is_none());
-        assert!(m.recognition_batch_size.is_none());
     }
 
     #[test]

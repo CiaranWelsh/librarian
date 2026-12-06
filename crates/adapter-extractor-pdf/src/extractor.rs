@@ -13,9 +13,12 @@
 //! - the `MARKER_BIN` env var,
 //! - `marker_single` in `$PATH`.
 //!
-//! Issue 030: the invocation is configurable via [`MarkerConfig`] — batch sizes
-//! (as CLI flags; marker ignores the equivalent env vars), TORCH_DEVICE, and an
-//! optional durable output dir so the markdown survives outside the cache.
+//! Marker is version 2, run in its accurate mode, where its large model reads every page.
+//! That model is served by a model server that marker starts itself, or finds through
+//! `SURYA_INFERENCE_URL` in the environment when one is already running.
+//!
+//! Issue 030: the invocation is configurable via [`MarkerConfig`], which sets TORCH_DEVICE
+//! and an optional durable output dir so the markdown survives outside the cache.
 
 use librarian_domain::{
     AdapterIdentity, ConfigHash, Document, ExtractedText, Extractor, SpanKind, StageVersion,
@@ -28,17 +31,12 @@ use std::process::Command;
 use crate::error::PdfExtractError;
 
 /// Knobs for the marker subprocess (issue 030). All optional; `Default` reproduces
-/// the original hardcoded invocation. Batch sizes must be passed as CLI flags —
-/// marker ignores the corresponding env vars (found the hard way on an 8GB GPU,
-/// where only `--recognition_batch_size 1` lets the models fit).
+/// the original hardcoded invocation. Marker 2 has no batch sizes to set, since its
+/// model server sizes itself to the GPU.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MarkerConfig {
     /// Sets `TORCH_DEVICE` for the subprocess ("cuda" / "cpu"). Unset = marker's default.
     pub device: Option<String>,
-    pub recognition_batch_size: Option<u32>,
-    pub detection_batch_size: Option<u32>,
-    pub layout_batch_size: Option<u32>,
-    pub table_rec_batch_size: Option<u32>,
     /// Durable output directory. When set, marker writes `<dir>/<stem>/<stem>.md`
     /// and a pre-existing output is reused without invoking marker at all — the
     /// markdown becomes a first-class artifact (issue 029) instead of a tempdir
@@ -48,7 +46,7 @@ pub struct MarkerConfig {
 
 pub struct PdfExtractor {
     marker_bin: PathBuf,
-    config: MarkerConfig,
+    pub(crate) config: MarkerConfig,
 }
 
 impl Default for PdfExtractor {
@@ -84,41 +82,24 @@ pub(crate) enum MarkerOutput {
     /// `<stem>/<stem>.md`, the text for ingest.
     Markdown,
     /// `<stem>/<stem>.json`, every block with its page and bounding box, figures with
-    /// their images. OCR is off because only the layout is wanted.
+    /// their images.
     FigureJson,
 }
 
-/// Assemble the marker argv. Pure so the flag set is unit-testable.
-pub(crate) fn marker_args(
-    cfg: &MarkerConfig,
-    output: MarkerOutput,
-    pdf: &Path,
-    out_dir: &Path,
-) -> Vec<OsString> {
+/// Assemble the marker argv. Pure so the flag set is unit-testable. Both outputs use the
+/// accurate mode, because marker 2 finds no figures without its large model and its faster
+/// modes lose exponents and equations.
+pub(crate) fn marker_args(output: MarkerOutput, pdf: &Path, out_dir: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
         pdf.as_os_str().to_os_string(),
         "--output_dir".into(),
         out_dir.as_os_str().to_os_string(),
+        "--mode".into(),
+        "accurate".into(),
     ];
     match output {
         MarkerOutput::Markdown => args.push("--disable_image_extraction".into()),
-        MarkerOutput::FigureJson => args.extend([
-            "--output_format".into(),
-            "json".into(),
-            "--disable_ocr".into(),
-        ]),
-    }
-    let flags = [
-        ("--recognition_batch_size", cfg.recognition_batch_size),
-        ("--detection_batch_size", cfg.detection_batch_size),
-        ("--layout_batch_size", cfg.layout_batch_size),
-        ("--table_rec_batch_size", cfg.table_rec_batch_size),
-    ];
-    for (flag, v) in flags {
-        if let Some(n) = v {
-            args.push(flag.into());
-            args.push(n.to_string().into());
-        }
+        MarkerOutput::FigureJson => args.extend(["--output_format".into(), "json".into()]),
     }
     args
 }
@@ -138,7 +119,7 @@ impl PdfExtractor {
         out_dir: &Path,
     ) -> Result<(), PdfExtractError> {
         let mut cmd = Command::new(&self.marker_bin);
-        cmd.args(marker_args(&self.config, output, pdf, out_dir));
+        cmd.args(marker_args(output, pdf, out_dir));
         if let Some(dev) = &self.config.device {
             cmd.env("TORCH_DEVICE", dev);
         }
@@ -174,8 +155,8 @@ impl AdapterIdentity for PdfExtractor {
     fn version(&self) -> StageVersion {
         StageVersion("0.2.0-marker".into())
     }
-    /// Deliberately does NOT fold `MarkerConfig` in: device and batch sizes are
-    /// performance knobs that don't change the extracted content, and `output_dir`
+    /// Deliberately does NOT fold `MarkerConfig` in: the device is a
+    /// performance knob that doesn't change the extracted content, and `output_dir`
     /// is just a location. Folding them would spuriously re-extract the whole
     /// corpus on a tuning change — the exact cost class issue 029 exists to avoid.
     fn config_hash(&self) -> ConfigHash {
@@ -243,9 +224,8 @@ mod tests {
     }
 
     #[test]
-    fn marker_args_defaults_are_minimal() {
+    fn text_mode_asks_for_accurate_markdown_without_pictures() {
         let args = s(&marker_args(
-            &MarkerConfig::default(),
             MarkerOutput::Markdown,
             Path::new("/x/Book.pdf"),
             Path::new("/out"),
@@ -256,15 +236,16 @@ mod tests {
                 "/x/Book.pdf",
                 "--output_dir",
                 "/out",
+                "--mode",
+                "accurate",
                 "--disable_image_extraction"
             ]
         );
     }
 
     #[test]
-    fn figure_mode_asks_for_json_with_images_and_no_ocr() {
+    fn figure_mode_asks_for_accurate_json_with_images() {
         let args = s(&marker_args(
-            &MarkerConfig::default(),
             MarkerOutput::FigureJson,
             Path::new("/x/Book.pdf"),
             Path::new("/out"),
@@ -275,39 +256,12 @@ mod tests {
                 "/x/Book.pdf",
                 "--output_dir",
                 "/out",
+                "--mode",
+                "accurate",
                 "--output_format",
-                "json",
-                "--disable_ocr"
+                "json"
             ]
         );
-    }
-
-    #[test]
-    fn marker_args_full_config_emits_all_flags() {
-        let cfg = MarkerConfig {
-            device: Some("cuda".into()), // device is env, not argv
-            recognition_batch_size: Some(1),
-            detection_batch_size: Some(2),
-            layout_batch_size: Some(3),
-            table_rec_batch_size: Some(4),
-            output_dir: None,
-        };
-        let args = s(&marker_args(
-            &cfg,
-            MarkerOutput::Markdown,
-            Path::new("/x/B.pdf"),
-            Path::new("/o"),
-        ));
-        for pair in [
-            ["--recognition_batch_size", "1"],
-            ["--detection_batch_size", "2"],
-            ["--layout_batch_size", "3"],
-            ["--table_rec_batch_size", "4"],
-        ] {
-            let i = args.iter().position(|a| a == pair[0]).expect(pair[0]);
-            assert_eq!(args[i + 1], pair[1]);
-        }
-        assert!(!args.iter().any(|a| a == "cuda"), "device must not be argv");
     }
 
     #[test]
@@ -315,7 +269,6 @@ mod tests {
         // Perf knobs don't change output content; the extract cache must not
         // invalidate on a tuning change (see AdapterIdentity::config_hash doc).
         let tuned = PdfExtractor::new().with_config(MarkerConfig {
-            recognition_batch_size: Some(1),
             device: Some("cpu".into()),
             ..MarkerConfig::default()
         });

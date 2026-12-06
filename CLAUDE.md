@@ -22,8 +22,12 @@ addition is accepted.
 - Issues in `docs/issues/NNN-name.md` — never committed. Commits tagged `[L-NNN: type]`,
   no co-author, and only with explicit consent.
 - Marker is decoupled from ingest (issue 029/030): extraction is an offline step into
-  the corpus; the pdf extractor's `[ingest.marker]` knobs exist for constrained GPUs
-  (batch sizes are CLI flags — marker ignores env vars).
+  the corpus. The pdf extractor runs marker 2 in its accurate mode, where marker's large
+  model reads every page, and that model needs a model server. On turbo start it with
+  `/data/marker2/model-server start` and run `librarian` with
+  `MARKER_BIN=/data/marker2/venv/bin/marker_single`,
+  `SURYA_INFERENCE_URL=http://127.0.0.1:8765/v1` and `SURYA_INFERENCE_BACKEND=vllm` set
+  (`docs/issues/026-marker-2.md`). It fills the GPU, so stop it afterwards.
 
 ## Ops (turbo)
 
