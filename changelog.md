@@ -3,7 +3,7 @@
 All notable changes to the librarian CLI are recorded here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions track `crates/cli`.
 
-## [Unreleased]
+## [1.6.0] - 2026-12-06
 
 ### Changed
 
